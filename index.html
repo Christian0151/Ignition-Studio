@@ -3829,7 +3829,11 @@ function setView(view){
 $('#btnFieldMap').addEventListener('click', ()=> setView(state.view==='fieldmap' ? 'timeline' : 'fieldmap'));
 $('#activeSystemSelect').addEventListener('change', e=>{
   state.activeSystem = e.target.value;
-  autosave();
+  // WICHTIG: render() statt nur autosave() — sonst bleiben system-abhängige UI-Zustände
+  // (z.B. "100ms erzwingen"-Button nur bei RaspEasyFire sichtbar, Konflikt-Neuberechnung je
+  // nach System) bis zum nächsten "echten" Rendering stehen, statt sofort beim Umschalten
+  // zu greifen.
+  render();
   // Falls der Flamer-Dialog gerade offen ist, Vorschau/Blockade sofort neu bewerten,
   // statt erst beim nächsten Tippen im Dauer-Feld.
   if($('#flamerModal').open) updateFlamerValidation();
