@@ -2,9 +2,7 @@
 
 A modern, browser-based firing-plan editor for the **RaspEasyFire** firing system – replacing outdated vendor software with a portable, offline-capable single-file web app.
 
-![status](https://img.shields.io/badge/status-developer%20preview-orange)
-![version](https://img.shields.io/badge/version-0.38-blue)
-![license](https://img.shields.io/badge/license-Unlicense-green)
+**Status:** Developer Preview · **Version:** 0.40 · **License:** Unlicense
 
 ---
 
@@ -29,6 +27,7 @@ No build step, no server, no installation.
 - **Drag & drop** cues in time and lane, marquee multi-select, pan by dragging the waveform
 - Playhead auto-scroll during playback
 - Live traffic-light status per cue (green → red → gray around ignition time)
+- Clicking a cue (in the timeline or in the conflict overview, see below) automatically scrolls the cue list to it
 
 ### Editors & Dialogs
 - **Cue editor** (slave, channel, times, position, angle, price, function tag)
@@ -36,11 +35,15 @@ No build step, no server, no installation.
 - **Flamer dialog** with automatic trigger-sequence calculation (350 ms pulses, 100 ms minimum spacing)
 - **Label format picker** (Avery 5160, Avery 3475, Dymo)
 - **Module overview** with personal default template
+- **Conflict overview**: click the conflict banner to see every affected cue in one place, grouped separately into *time conflicts* (<100 ms ignition spacing) and *duplicate assignments* (shared slave/channel) – click a row to jump straight to that cue
 
 ### Auto-Cue (port of `auto_patch.py`)
 - Position-based slave/channel assignment
 - Subset detection for slave reuse
 - Post-optimization pass, conflict flagging for cues without position or over hardware capacity
+
+### Emergency Tools
+- **"Force 100 ms spacing"**: last-resort function that automatically pushes cues with less than 100 ms ignition spacing apart until the minimum is met. Shown with a custom in-app warning dialog (not a browser `confirm()`), stays muted/gray until an actual conflict exists, and the shift is part of the normal undo history. RaspEasyFire only – Cobra has its own timing rule (see below) and the button is hidden there.
 
 ### Import & Export
 - **ZPL** (real RaspEasyFire format, Windows-1252 encoded) – import and export, including automatic flamer expansion to multi-triggers
@@ -58,7 +61,7 @@ No build step, no server, no installation.
 - DE/EN toggle
 - Undo/Redo (hooked into `autosave()`, so every change site gets it for free)
 - Browser autosave (localStorage) with restore after accidental tab close
-- Full keyboard control (`Space` = play/pause, `C` = cue at playhead, `Ctrl+S/E/A/Z/Y`)
+- Full keyboard control (`Space` = play/pause, `C` / `N` = new cue at playhead, `Ctrl+S/E/A`, `Ctrl+Z` = undo, `Ctrl+Shift+Z` / `Ctrl+Y` = redo)
 
 ---
 
@@ -77,18 +80,19 @@ No build step, no server, no installation.
 
 ---
 
-## Supported Firing System
+## Supported Firing Systems
 
 ### RaspEasyFire
 - 16/32 channels per module
-- 100 ms radio minimum spacing enforced
+- 100 ms radio minimum spacing enforced (single shared half-duplex channel, commands are sent sequentially)
 - Flamer objects expanded to multi-triggers on export
 
----
+### Cobra
+- Module types 18M/36M/72M – 36M/72M are modeled internally as multiple 18-channel "banks" (A/B/C/D), since the hardware only ever addresses 1–18 per bank, never a flat 36/72-channel range
+- Own timing constraint instead of the 100 ms rule above: at most 2 different modules may fire within 0.4 s (error code 22), checked before CSV export
+- CSV export/import, bank-aware module table and PDF/label output
 
-## Roadmap / Not Yet Implemented
-
-- **Cobra** – Currently **not implemented**. Some groundwork exists in the code (CSV export/import parser, separate constraint checks, hardware model for 18-cue banks), but it is **unverified and untested against real hardware**. Treat all Cobra-related code paths as experimental scaffolding, not as a working feature. If you're using Cobra hardware and want to help bring this to a real, verified state, feedback and test reports are very welcome.
+⚠️ Still **unverified against real hardware** – treat it as a working data model and export pipeline, not as a field-tested feature. If you're using Cobra hardware and want to help bring this to a verified state, feedback and test reports are very welcome.
 
 ---
 
@@ -104,9 +108,9 @@ Load the built-in sample via **Beispiel laden / Load sample** to explore the UI,
 
 ## Status
 
-**v0.38 – Developer Preview** by Christian Röhrle.
+**v0.40 – Developer Preview** by Christian Röhrle.
 
-The RaspEasyFire feature set is already broad (full import/export, all editors, field map, undo/redo). As a developer preview it's not yet a finished release – real-hardware verification of some export details (e.g. flamer multi-trigger sequences) is still pending.
+The RaspEasyFire feature set is already broad (full import/export, all editors, field map, undo/redo, conflict overview, emergency spacing fix). As a developer preview it's not yet a finished release – real-hardware verification of some export details (e.g. flamer multi-trigger sequences, Cobra CSV export) is still pending.
 
 ---
 
