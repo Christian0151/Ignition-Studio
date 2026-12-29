@@ -2897,12 +2897,14 @@ function generatePdfReports(){
   }
 
   // Gesamtliste
+  // BUGFIX: Winkel-Spalte fehlte komplett in diesem Bericht (war in der normalen Cue-Tabelle
+  // und auf den Etiketten schon immer vorhanden, hier aber nie mit ausgegeben worden).
   let totalRows = relevant.map(c=>`<tr>
       <td>${esc(c.nr_display||'')}</td><td>${c.slave||0}${cobraBankSuffix(c.slave||0)}</td><td>${c.channel||0}</td>
-      <td>${formatMs(c.time_ms||0)}</td><td>${esc(c.pos||'')}</td><td>${esc(c.desc||'')}</td>
+      <td>${formatMs(c.time_ms||0)}</td><td>${esc(c.pos||'')}</td><td>${esc(c.angle||'')}</td><td>${esc(c.desc||'')}</td>
     </tr>`).join('');
   const totalTable = `<table class="pdf-table">
-    <thead><tr><th>${tr('col_nr')}</th><th>${tr('col_slave')}</th><th>Ch</th><th>${tr('col_time')}</th><th>${tr('col_pos')}</th><th>${tr('col_desc')}</th></tr></thead>
+    <thead><tr><th>${tr('col_nr')}</th><th>${tr('col_slave')}</th><th>Ch</th><th>${tr('col_time')}</th><th>${tr('col_pos')}</th><th>${tr('col_angle')}</th><th>${tr('col_desc')}</th></tr></thead>
     <tbody>${totalRows}</tbody></table>`;
 
   // Positionsliste
@@ -2924,13 +2926,13 @@ function generatePdfReports(){
     }
     const rows = items.map(c=>`<tr>
         <td>${esc(c.nr_display||'')}</td><td>${c.slave||0}${cobraBankSuffix(c.slave||0)}</td><td>${c.channel||0}</td>
-        <td>${formatMs(c.time_ms||0)}</td><td>${esc(c.desc||'')}</td>
+        <td>${formatMs(c.time_ms||0)}</td><td>${esc(c.angle||'')}</td><td>${esc(c.desc||'')}</td>
       </tr>`).join('');
     return `<div class="pdf-page-break">
       <h2>${tr('pdf_list_pos')} ${esc(pname)}</h2>
       ${hint}
       <table class="pdf-table pdf-table-pos">
-        <thead><tr><th>${tr('col_nr')}</th><th>${tr('col_slave')}</th><th>Ch</th><th>${tr('col_time')}</th><th>${tr('col_desc')}</th></tr></thead>
+        <thead><tr><th>${tr('col_nr')}</th><th>${tr('col_slave')}</th><th>Ch</th><th>${tr('col_time')}</th><th>${tr('col_angle')}</th><th>${tr('col_desc')}</th></tr></thead>
         <tbody>${rows}</tbody></table>
     </div>`;
   }).join('');
