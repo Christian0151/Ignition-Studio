@@ -2700,14 +2700,19 @@ function parseZplFile(text){
 // Rekonstruiert eine sinnvolle Modul-Liste aus den in importierten Cues tatsächlich
 // genutzten Slaves/Kanälen — ZPL selbst enthält keine eigene Modul-Registrierung (nur
 // Slave+Kanal pro Cue), daher lässt sich der Modul-Bedarf nur ableiten, nicht 1:1 einlesen.
-// Kapazität wird auf die nächstgrößere Standardgröße (16/32 für RaspEasyFire) aufgerundet.
+// BUGFIX: früher wurde die Kapazität am höchsten TATSÄCHLICH GENUTZTEN Kanal geraten (z.B.
+// nur Kanal 1-16 benutzt -> als 16er-Modul angenommen), selbst wenn physisch ein 32er-Modul
+// dahintersteckt. Das hat Auto-Cue später fälschlich "Modul-Limit erreicht" melden lassen,
+// obwohl noch 16 echte, freie Kanäle vorhanden waren. Standardgröße für unbekannte
+// RaspEasyFire-Module ist jetzt fix 32 (häufigster Modultyp) — wer wirklich ein 16er-Modul
+// hat, stellt es danach in ⚙ Module manuell auf 16 zurück.
 function capacityForSystem(system, maxChannel){
   if(system==='cobra'){
     if(maxChannel<=18) return 18;
     if(maxChannel<=36) return 36;
     return 72;
   }
-  return maxChannel<=16 ? 16 : 32;
+  return 32;
 }
 function reconstructHardwareFromCues(cues, system){
   const slaveInfo = calcModuleRequirements(cues);
@@ -2724,10 +2729,15 @@ function reconstructHardwareFromCues(cues, system){
   Object.entries(slaveInfo).forEach(([slave, info])=>{
     const slaveNum = parseInt(slave);
     const maxChannel = info.channels.size ? Math.max(...info.channels) : 0;
-    const match = myTemplate ? Object.entries(myTemplate).find(([uid,cfg])=> cfg.slave===slaveNum && cfg.system===system) : null;
+    // BUGFIX: zusätzlich gegen die AKTUELL im Projekt konfigurierte Hardware abgleichen —
+    // bereits manuell eingerichtete Module (echte Kapazität!) wurden bisher beim Import
+    // ignoriert und sofort durch eine geratene Platzhalter-Kapazität ersetzt.
+    const currentMatch = Object.entries(state.hardware||{}).find(([uid,cfg])=> cfg.slave===slaveNum && cfg.system===system);
+    const templateMatch = myTemplate ? Object.entries(myTemplate).find(([uid,cfg])=> cfg.slave===slaveNum && cfg.system===system) : null;
+    const match = currentMatch || templateMatch;
     if(match){
       const [uid, cfg] = match;
-      hardware[uid] = { ...cfg }; // Kopie aus der Vorlage übernehmen, inkl. echter Beschreibung/Kapazität
+      hardware[uid] = { ...cfg }; // Übernommene Kapazität/Beschreibung — aktuelles Projekt geht vor Vorlage
       if(cfg.channels<maxChannel){
         undersizedSlaves.push(state.lang==='de'
           ? `Slave ${slaveNum} (${cfg.channels} vorhanden, ${maxChannel} gebraucht)`
@@ -2872,13 +2882,16 @@ function generatePdfReports(){
   let moduleHtml = '';
   const slaveIds = Object.keys(moduleInfo).map(Number).sort((a,b)=>a-b);
   if(slaveIds.length){
-    moduleHtml = `<p><b>${de?'Benötigte Module:':'Required modules:'}</b><br>` + slaveIds.map(sid=>{
+    moduleHtml = `<p><b>${de?'Genutzte Kanäle:':'Channels used:'}</b><br>` + slaveIds.map(sid=>{
       const info = moduleInfo[sid];
       const positions = [...info.positions].sort(naturalCompare).join(', ');
+      // BUGFIX: "n" zählt die Anzahl unterschiedlich genutzter KANÄLE auf diesem Slave/Modul,
+      // wurde bisher aber fälschlich als "X Module auf Slave Y" beschriftet (ein Slave ist ein
+      // einzelnes Modul — hier ging es nie um eine Modul-ANZAHL, sondern um die Kanal-ANZAHL).
       const n = info.channels.size;
       const label = de
-        ? (n===1 ? `1 Modul auf Slave ${sid}${cobraBankSuffix(sid)}` : `${n} Module auf Slave ${sid}${cobraBankSuffix(sid)}`)
-        : (n===1 ? `1 module on Slave ${sid}${cobraBankSuffix(sid)}` : `${n} modules on Slave ${sid}${cobraBankSuffix(sid)}`);
+        ? (n===1 ? `1 Kanal auf Slave ${sid}${cobraBankSuffix(sid)}` : `${n} Kanäle auf Slave ${sid}${cobraBankSuffix(sid)}`)
+        : (n===1 ? `1 channel on Slave ${sid}${cobraBankSuffix(sid)}` : `${n} channels on Slave ${sid}${cobraBankSuffix(sid)}`);
       return `• ${label} (${de?'Positionen':'Positions'}: ${esc(positions)})`;
     }).join('<br>') + '</p>';
   }
