@@ -644,6 +644,35 @@
 
 <!-- "100ms erzwingen" — Notfall-Funktion, eigener Dialog statt Browser-confirm(), damit
      Warnung + Design zum Rest der App passen (siehe forceMinSpacing()). -->
+<!-- Auto-Cue: Rückfrage vor dem Überschreiben manueller Zuweisungen (ersetzt den nativen
+     Browser-confirm(), damit es wie der Rest der App aussieht/bedienbar ist). -->
+<dialog id="autoCueConfirmModal">
+  <div class="dlg-head">
+    <h2 data-tr="autoCueConfirmTitle">🪄 Auto-Cue</h2>
+    <button class="ghost small" id="autoCueConfirmClose">✕</button>
+  </div>
+  <div class="dlg-body wide" id="autoCueConfirmBody"></div>
+  <div class="dlg-foot">
+    <button type="button" class="primary" id="autoCueConfirmOk" data-tr="autoCueConfirmOk">Fortfahren</button>
+    <button type="button" class="ghost" id="autoCueConfirmCancel" data-tr="hwClose">Abbrechen</button>
+  </div>
+</dialog>
+
+<!-- Auto-Cue: Ergebnis-Popup nach dem Verteilen (ersetzt den unauffälligen Toast — bei z.B.
+     12 nicht zugewiesenen Cues reicht eine kurze Einblendung unten nicht, das muss man aktiv
+     wegklicken müssen, damit es nicht übersehen wird). -->
+<dialog id="autoCueResultModal">
+  <div class="dlg-head">
+    <h2 data-tr="autoCueResultTitle">🪄 Auto-Cue – Ergebnis</h2>
+    <button class="ghost small" id="autoCueResultClose">✕</button>
+  </div>
+  <div class="dlg-body wide" id="autoCueResultBody"></div>
+  <div class="dlg-foot">
+    <button type="button" class="ghost" id="autoCueResultShowConflicts" data-tr="autoCueResultShowConflicts" style="display:none;">⚠️ Konflikte anzeigen</button>
+    <button type="button" class="primary" id="autoCueResultCloseBtn" data-tr="hwClose">Schließen</button>
+  </div>
+</dialog>
+
 <dialog id="forceSpacingModal">
   <div class="dlg-head">
     <h2 id="forceSpacingTitle">⚠️ Notfall-Funktion</h2>
@@ -749,8 +778,16 @@ const translations = {
     statusCues:'Cues', statusSlaves:'Slaves genutzt',
     conflictDouble:'⚠ Mehrfachbelegung erkannt (Kanal/Slave doppelt ohne Flamer/Stepper/Extend)',
     conflictTime:'⚠ Zeitkonflikt: Zündabstand unter 100ms', noConflict:'Keine Konflikte',
+    conflictUnassigned:'⚠ Auto-Cue: Cues ohne Modul-Zuweisung (Position fehlt oder Modul-Limit erreicht)',
     conflictModalTitle:'⚠️ Konflikte', conflictModalHintDouble:'Diese Cues teilen sich Slave/Kanal, ohne Flamer/Stepper/Extend zu sein:',
     conflictModalHintTime:'Diese Cues liegen zeitlich weniger als 100ms auseinander:',
+    conflictModalHintUnassigned:'Diese Cues konnte Auto-Cue keinem Modul zuweisen (Position fehlt oder Modul-Limit erreicht):',
+    autoCueConfirmTitle:'🪄 Auto-Cue', autoCueConfirmOk:'Fortfahren',
+    autoCueResultTitle:'🪄 Auto-Cue – Ergebnis', autoCueResultShowConflicts:'⚠️ Konflikte anzeigen',
+    autoCueResultAssigned:'Zugewiesen', autoCueResultSlaves:'Slave(s)',
+    autoCueResultAllOk:'✓ Alle Cues erfolgreich zugewiesen.',
+    autoCueResultNoPos:'ohne Position – als Konflikt markiert',
+    autoCueResultHwLimit:'wegen Modul-Limit nicht zuweisbar',
     confirmDelete:'Ausgewählte Cues wirklich löschen?', emptyTable:'Noch keine Cues – füge welche hinzu oder lade ein Beispiel.',
     overview:'Übersicht',
     dlg_flamer_title:'Flamer',
@@ -815,8 +852,16 @@ const translations = {
     statusCues:'Cues', statusSlaves:'Slaves used',
     conflictDouble:'⚠ Duplicate assignment detected (channel/slave reused without Flamer/Stepper/Extend)',
     conflictTime:'⚠ Time conflict: ignition gap under 100ms', noConflict:'No conflicts',
+    conflictUnassigned:'⚠ Auto-Cue: cues without a module assignment (missing position or module limit reached)',
     conflictModalTitle:'⚠️ Conflicts', conflictModalHintDouble:'These cues share slave/channel without being Flamer/Stepper/Extend:',
     conflictModalHintTime:'These cues are less than 100ms apart in time:',
+    conflictModalHintUnassigned:'Auto-Cue could not assign a module to these cues (missing position or module limit reached):',
+    autoCueConfirmTitle:'🪄 Auto-Cue', autoCueConfirmOk:'Continue',
+    autoCueResultTitle:'🪄 Auto-Cue – Result', autoCueResultShowConflicts:'⚠️ Show conflicts',
+    autoCueResultAssigned:'Assigned', autoCueResultSlaves:'slave(s)',
+    autoCueResultAllOk:'✓ All cues assigned successfully.',
+    autoCueResultNoPos:'without position – marked as conflict',
+    autoCueResultHwLimit:'could not be assigned (module limit reached)',
     confirmDelete:'Really delete the selected cues?', emptyTable:'No cues yet — add one or load the sample.',
     overview:'Overview',
 
@@ -930,8 +975,15 @@ function checkConflicts(){
       if(!safe){ anyDouble=true; list.forEach(c=>{ c.conflict=true; c.conflictDouble=true; }); }
     }
   });
+  // conflictNoPos/conflictHwLimit werden NICHT oben mit zurückgesetzt — sie werden exklusiv von
+  // runAutoPatch() gesetzt/gelöscht (persistent über mehrere render()-Aufrufe hinweg). Ohne diese
+  // Trennung würde der Reset ganz oben in dieser Funktion die Auto-Cue-Markierung ("kein Modul
+  // mehr frei") bei jedem render() sofort wieder löschen, sodass nie eine sichtbare Warnung
+  // (Banner/rote Zeile) übrig bleibt — nur der Toast beim Klick selbst wäre sichtbar gewesen.
+  let anyUnassigned=false;
+  state.cues.forEach(c=>{ if(c.conflictNoPos||c.conflictHwLimit){ c.conflict=true; anyUnassigned=true; } });
   updateForceSpacingButtonState(anyTime);
-  return anyDouble?'double':(anyTime?'time':null);
+  return anyDouble?'double':(anyTime?'time':(anyUnassigned?'unassigned':null));
 }
 // Lässt den "100ms erzwingen"-Button im Normalzustand bewusst unauffällig (grau) — es ist eine
 // Notfall-Funktion, kein regulärer Schritt, und soll nicht wie Auto-Cue ins Auge springen.
@@ -1926,6 +1978,7 @@ function render(){
   state._lastConflictState = conflictState;
   if(conflictState==='double'){ banner.textContent=tr('conflictDouble'); banner.className='show'; footConflict.textContent=tr('conflictDouble'); }
   else if(conflictState==='time'){ banner.textContent=tr('conflictTime'); banner.className='show warn'; footConflict.textContent=tr('conflictTime'); }
+  else if(conflictState==='unassigned'){ banner.textContent=tr('conflictUnassigned'); banner.className='show warn'; footConflict.textContent=tr('conflictUnassigned'); }
   else { banner.className=''; footConflict.textContent=tr('noConflict'); }
   // Modal ist offen und es gibt noch Konflikte (z.B. nach einer Verschiebung während das
   // Fenster offen war) → Inhalt live nachziehen, statt veraltete Zeilen stehen zu lassen.
@@ -1953,8 +2006,9 @@ function renderConflictModal(){
 
   const timeCues = state.cues.filter(c=>c.conflictTime).sort((a,b)=>((a.time_ms||0)-(a.delay_ms||0))-((b.time_ms||0)-(b.delay_ms||0)));
   const doubleCues = state.cues.filter(c=>c.conflictDouble).sort((a,b)=>(a.slave-b.slave)||(a.channel-b.channel)||((a.time_ms||0)-(b.time_ms||0)));
+  const unassignedCues = state.cues.filter(c=>c.conflictNoPos||c.conflictHwLimit).sort((a,b)=>(a.time_ms||0)-(b.time_ms||0));
 
-  if(timeCues.length===0 && doubleCues.length===0){
+  if(timeCues.length===0 && doubleCues.length===0 && unassignedCues.length===0){
     tbody.innerHTML = `<tr><td colspan="5" style="color:var(--text-faint);">${tr('noConflict')}</td></tr>`;
     return;
   }
@@ -1990,6 +2044,10 @@ function renderConflictModal(){
   if(doubleCues.length>0){
     addGroupHeader(`⎘ ${tr('conflictModalHintDouble')}`, 'var(--danger)');
     doubleCues.forEach(addCueRow);
+  }
+  if(unassignedCues.length>0){
+    addGroupHeader(`🧩 ${tr('conflictModalHintUnassigned')}`, 'var(--text-dim)');
+    unassignedCues.forEach(addCueRow);
   }
 }
 $('#conflictBanner').addEventListener('click', ()=>{
@@ -3402,17 +3460,31 @@ function runAutoPatch(){
   if(modulesAll.length===0){ showToast(tr('autoCueNoHw'), 'warn'); return; }
   if(state.cues.length===0){ showToast(tr('autoCueNoCues'), 'warn'); return; }
 
+  // Statt des nativen Browser-confirm() (sieht auf jedem System anders aus und fällt aus dem
+  // Rahmen) ein eigenes Dialogfeld im App-Design — "Fortfahren" stößt executeAutoPatch() an.
   const hasManual = state.cues.some(c=>c.slave>0);
-  if(hasManual && !confirm(tr('autoPatchWarningText'))) return;
+  if(hasManual){
+    $('#autoCueConfirmBody').innerHTML = escapeHtml(tr('autoPatchWarningText')).replace(/\n/g,'<br>');
+    $('#autoCueConfirmModal').showModal();
+    return;
+  }
+  executeAutoPatch();
+}
+$('#autoCueConfirmOk').addEventListener('click', ()=>{ $('#autoCueConfirmModal').close(); executeAutoPatch(); });
+$('#autoCueConfirmCancel').addEventListener('click', ()=> $('#autoCueConfirmModal').close());
+$('#autoCueConfirmClose').addEventListener('click', ()=> $('#autoCueConfirmModal').close());
+
+function executeAutoPatch(){
+  const modulesAll = Object.values(state.hardware).sort((a,b)=>a.slave-b.slave);
 
   // --- 1) Reset: alle Cues auf AUTO ---
-  state.cues.forEach(c=>{ c.slave=0; c.channel=0; c.conflict=false; });
+  state.cues.forEach(c=>{ c.slave=0; c.channel=0; c.conflict=false; c.conflictNoPos=false; c.conflictHwLimit=false; });
 
   // --- 2) Cues ohne Position aussortieren & als Konflikt markieren ---
   const withPos = [];
   let noPosCount = 0;
   state.cues.forEach(c=>{
-    if(!String(c.pos||'').trim()){ c.conflict=true; noPosCount++; }
+    if(!String(c.pos||'').trim()){ c.conflict=true; c.conflictNoPos=true; noPosCount++; }
     else withPos.push(c);
   });
 
@@ -3442,8 +3514,12 @@ function runAutoPatch(){
   const usedModuleSlaves = new Set();
   let hwLimitCount = 0;
 
-  function getOrCreateSlave(neededSet){
+  // skipFull=true überspringt beim Wiederverwenden bereits volle Slaves — sonst würde ein Slave,
+  // der für diese Positionsmenge schon mal gewählt wurde, immer wieder zurückgegeben werden,
+  // obwohl er längst voll ist (siehe Bugfix unten).
+  function getOrCreateSlave(neededSet, skipFull){
     for(const [id, slave] of slavesById){
+      if(skipFull && slave.channelPtr > slave.capacity) continue;
       if(isSubset(neededSet, slave.positions)) return id;
     }
     const nextModule = modulesAll.find(m=>!usedModuleSlaves.has(m.slave));
@@ -3454,11 +3530,18 @@ function runAutoPatch(){
   }
 
   ordered.forEach(grp=>{
-    const slaveId = getOrCreateSlave(grp.set);
-    if(slaveId===null){ grp.cues.forEach(c=>c.conflict=true); hwLimitCount+=grp.cues.length; return; }
-    const slave = slavesById.get(slaveId);
+    // BUGFIX: eine Positions-Gruppe wurde bisher auf GENAU EINEN Slave gepatcht — reichten dessen
+    // Kanäle nicht für alle Cues der Gruppe, wurden die übrigen sofort als "Modul-Limit erreicht"
+    // verworfen, selbst wenn im Pool noch etliche andere, komplett freie Module herumlagen. Jetzt
+    // wird bei einem vollen Slave automatisch der nächste passende/freie Slave aus dem Pool
+    // nachgezogen, bis entweder alle Cues sitzen oder wirklich kein Modul mehr übrig ist.
+    let slaveId = null;
     grp.cues.forEach(c=>{
-      if(slave.channelPtr > slave.capacity){ c.conflict=true; hwLimitCount++; return; }
+      if(slaveId===null || slavesById.get(slaveId).channelPtr > slavesById.get(slaveId).capacity){
+        slaveId = getOrCreateSlave(grp.set, true);
+      }
+      if(slaveId===null){ c.conflict=true; c.conflictHwLimit=true; hwLimitCount++; return; }
+      const slave = slavesById.get(slaveId);
       c.slave = slaveId; c.channel = slave.channelPtr++;
       slave.cues.push(c);
     });
@@ -3486,17 +3569,36 @@ function runAutoPatch(){
     }
   });
 
-  // --- 7) Zusammenfassung ---
+  // --- 7) Zusammenfassung — als Popup statt als (bei 10+ betroffenen Cues zu unauffälligem)
+  //         Toast, damit man es aktiv wegklicken muss und nichts übersieht. ---
   const slavesUsed = slavesById.size;
   const cuesPatched = state.cues.filter(c=>c.slave>0).length;
   sortCues();
   render();
-  let msg = tr('autoCueDone') + cuesPatched + '/' + state.cues.length + ' (' + slavesUsed + ' Slaves)';
-  if(noPosCount) msg += tr('autoCueNoPos') + noPosCount;
-  if(hwLimitCount) msg += tr('autoCueHwLimit') + hwLimitCount;
-  showToast(msg, (noPosCount||hwLimitCount) ? 'warn' : 'ok');
+
+  const hasIssue = !!(noPosCount || hwLimitCount);
+  let bodyHtml = `<p style="margin:0 0 10px;">${escapeHtml(tr('autoCueResultAssigned'))}: <b>${cuesPatched} / ${state.cues.length}</b> Cues (${slavesUsed} ${escapeHtml(tr('autoCueResultSlaves'))})</p>`;
+  if(noPosCount){
+    bodyHtml += `<p style="margin:0 0 6px;color:var(--warn);">⚠ <b>${noPosCount}</b> ${escapeHtml(tr('autoCueResultNoPos'))}</p>`;
+  }
+  if(hwLimitCount){
+    bodyHtml += `<p style="margin:0 0 6px;color:var(--danger);">⚠ <b>${hwLimitCount}</b> ${escapeHtml(tr('autoCueResultHwLimit'))}</p>`;
+  }
+  if(!hasIssue){
+    bodyHtml += `<p style="margin:10px 0 0;color:var(--ok);">${escapeHtml(tr('autoCueResultAllOk'))}</p>`;
+  }
+  $('#autoCueResultBody').innerHTML = bodyHtml;
+  $('#autoCueResultShowConflicts').style.display = hasIssue ? '' : 'none';
+  $('#autoCueResultModal').showModal();
 }
 $('#btnAutoCue').addEventListener('click', runAutoPatch);
+$('#autoCueResultClose').addEventListener('click', ()=> $('#autoCueResultModal').close());
+$('#autoCueResultCloseBtn').addEventListener('click', ()=> $('#autoCueResultModal').close());
+$('#autoCueResultShowConflicts').addEventListener('click', ()=>{
+  $('#autoCueResultModal').close();
+  renderConflictModal();
+  $('#conflictModal').showModal();
+});
 $('#btnForceSpacing').addEventListener('click', forceMinSpacing);
 $('#forceSpacingConfirm').addEventListener('click', runForceMinSpacing);
 $('#forceSpacingCancel').addEventListener('click', ()=> $('#forceSpacingModal').close());
