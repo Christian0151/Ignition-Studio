@@ -54,6 +54,14 @@
     background:transparent;border-color:var(--warn);color:var(--warn);font-weight:700;
   }
   button.hazard:hover{background:var(--warn-bg);}
+  /* "100ms erzwingen" soll im Normalzustand NICHT wie Auto-Cue ins Auge springen (Notfall-
+     Funktion, kein regulärer Workflow-Schritt) — unauffällig grau, solange keine Konflikte
+     bestehen, und erst rot/fett, sobald es echt zu enge Zündzeiten gibt. Siehe
+     updateForceSpacingButtonState(), aufgerufen am Ende von checkConflicts(). */
+  button.force-spacing-idle{background:transparent;border-color:var(--border);color:var(--text-faint);font-weight:400;}
+  button.force-spacing-idle:hover{background:var(--panel-2,rgba(255,255,255,.04));color:var(--text-dim);}
+  button.force-spacing-active{background:transparent;border-color:var(--danger);color:var(--danger);font-weight:700;}
+  button.force-spacing-active:hover{background:var(--danger-bg);}
   .divider{width:1px;height:22px;background:var(--border);margin:0 5px;}
 
   /* ---------- Prototyp-Hinweis (immer sichtbar, kein Schließen-Button!) ---------- */
@@ -102,9 +110,18 @@
     background:var(--panel);border:1px solid var(--border);border-radius:3px;}
   .status-pill b{color:var(--text);font-weight:700;}
   #conflictBanner{margin-left:6px;padding:6px 12px;font-size:12px;border-left:3px solid var(--danger);
-    background:var(--danger-bg);color:#ffb3b3;display:none;align-items:center;gap:8px;border-radius:2px;}
+    background:var(--danger-bg);color:#ffb3b3;display:none;align-items:center;gap:8px;border-radius:2px;
+    cursor:pointer;}
+  #conflictBanner:hover{filter:brightness(1.15);}
   #conflictBanner.warn{border-left-color:var(--warn);background:var(--warn-bg);color:#ffe9a8;}
   #conflictBanner.show{display:flex;}
+  /* ---------- Konflikt-Übersichtsfenster ---------- */
+  #conflictTable{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px;}
+  #conflictTable th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-dim);
+    padding:4px 8px;border-bottom:1px solid var(--border);}
+  #conflictTable td{padding:6px 8px;border-bottom:1px solid var(--border);font-family:var(--mono);}
+  #conflictTable tbody tr{cursor:pointer;}
+  #conflictTable tbody tr:hover{background:var(--panel-2,rgba(255,255,255,.04));}
 
   /* ---------- Timeline ---------- */
   .timeline-wrap{position:relative;overflow:auto;background:var(--bg-2);border-bottom:1px solid var(--border);
@@ -221,6 +238,8 @@
   #hwTable input[type="number"]{-moz-appearance:textfield; appearance:textfield;}
   #hwTable input[type="number"]::-webkit-inner-spin-button,
   #hwTable input[type="number"]::-webkit-outer-spin-button{-webkit-appearance:none; margin:0;}
+  /* Bank-Spalte (nur Cobra 36M/72M) — per JS ein-/ausgeblendet, siehe renderHardwareTable() */
+  .hw-bank-cell{display:none;}
 
   footer.statusbar{padding:6px 14px;background:var(--panel);border-top:1px solid var(--border);
     font-family:var(--mono);font-size:10.5px;color:var(--text-dim);display:flex;gap:16px;flex-shrink:0;}
@@ -240,6 +259,11 @@
   #aboutModal .dlg-body{grid-template-columns:1fr;font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--text-dim);text-align:center;padding:24px 18px;}
   #aboutModal .dlg-body .app-name{color:var(--text);font-size:14px;font-weight:600;margin-bottom:2px;}
   #aboutModal .dlg-body .app-ver{color:var(--text-faint);font-size:11.5px;margin-bottom:16px;}
+
+  /* ---------- "100ms erzwingen"-Notfall-Dialog ---------- */
+  #forceSpacingTitle{color:var(--warn);}
+  #forceSpacingBody{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--text-dim);white-space:pre-line;}
+  #forceSpacingBody b{color:var(--text);}
 </style>
 </head>
 <body>
@@ -277,10 +301,12 @@
 
   <select class="target-label" id="activeSystemSelect" title="Aktuelles Zielsystem — bestimmt, welche Validierungsregeln gelten">
     <option value="raspeasyfire">RaspEasyFire</option>
-    <option value="cobra">Cobra</option>
+    <option value="cobra" data-tr="sysCobra">Cobra</option>
   </select>
 
   <button class="hazard" id="btnAutoCue" data-tr="autoCue" title="Weist ALLE Cues per Subset-/Positionslogik neu zu — überschreibt bestehende Zuweisungen!">🪄 Auto-Cue</button>
+
+  <button class="force-spacing-idle" id="btnForceSpacing" data-tr="forceSpacing" title="NOTFALL-FUNKTION: Verschiebt zu eng beieinanderliegende Zündzeiten zwangsweise auf 100ms Mindestabstand.">⏱️ 100ms erzwingen</button>
 
   <div class="divider"></div>
 
@@ -371,15 +397,6 @@
   <span id="footSelected"></span>
   <span id="footAutosave" class="autosave-status" title="Automatische Speicherung im Browser (localStorage) — ersetzt nicht das echte Speichern der Datei."></span>
 </footer>
-
-<!-- About-Fenster — Zugang über das Menü ("Info"), zeigt Version + Entwicklerkontakt -->
-<dialog id="aboutModal">
-  <div class="dlg-head">
-    <h2 id="aboutModalTitle">Info</h2>
-    <button class="ghost small" id="aboutModalClose" autofocus>✕</button>
-  </div>
-  <div class="dlg-body" id="aboutModalBody"></div>
-</dialog>
 
 <!-- Cue Modal ("Kanal Editor") -->
 <dialog id="cueModal">
@@ -545,10 +562,10 @@
         <td><input type="number" id="hwNewSlave" min="1" max="99" value="1"></td>
         <td class="hw-bank-cell"></td>
         <td>
-          <select id="hwNewChannels"><option value="16">16</option><option value="32">32</option></select>
+          <select id="hwNewChannels"><option value="16">16</option><option value="32" selected>32</option></select>
           <!-- Nur im Cobra-Modus sichtbar: 36M/72M legen automatisch mehrere 18er-Bank-Zeilen an
                (Bank A/B/C/D), statt einen einzelnen Eintrag mit 36/72 Kanälen — echte Cobra-Cue-Werte
-               gehen ja nie über 18 hinaus, siehe capacityForSystem(). -->
+               gehen ja nie über 18 hinaus, siehe checkCobraConstraints(). -->
           <select id="hwNewCobraType" style="display:none;">
             <option value="18" data-banks="1">18M</option>
             <option value="36" data-banks="2">36M</option>
@@ -616,6 +633,52 @@
   </form>
 </dialog>
 
+<!-- About-Fenster — Zugang über das Menü ("Info"), zeigt Version + Entwicklerkontakt -->
+<dialog id="aboutModal">
+  <div class="dlg-head">
+    <h2 id="aboutModalTitle">Info</h2>
+    <button class="ghost small" id="aboutModalClose" autofocus>✕</button>
+  </div>
+  <div class="dlg-body" id="aboutModalBody"></div>
+</dialog>
+
+<!-- "100ms erzwingen" — Notfall-Funktion, eigener Dialog statt Browser-confirm(), damit
+     Warnung + Design zum Rest der App passen (siehe forceMinSpacing()). -->
+<dialog id="forceSpacingModal">
+  <div class="dlg-head">
+    <h2 id="forceSpacingTitle">⚠️ Notfall-Funktion</h2>
+    <button class="ghost small" id="forceSpacingClose">✕</button>
+  </div>
+  <div class="dlg-body wide" id="forceSpacingBody"></div>
+  <div class="dlg-foot">
+    <button type="button" class="hazard" id="forceSpacingConfirm">Fortfahren</button>
+    <button type="button" class="ghost" id="forceSpacingCancel">Abbrechen</button>
+  </div>
+</dialog>
+
+<!-- Konflikt-Übersicht — öffnet sich per Klick auf den roten/gelben Banner oben und listet
+     ALLE aktuell konfliktbehafteten Cues kompakt auf, statt dass man sie sich mühsam aus der
+     langen Gesamtliste raussuchen muss. Klick auf eine Zeile wählt den Cue aus und scrollt
+     unten in der Liste zu ihm hin (siehe render()). -->
+<dialog id="conflictModal">
+  <div class="dlg-head">
+    <h2 id="conflictModalTitle" data-tr="conflictModalTitle">⚠️ Konflikte</h2>
+    <button class="ghost small" id="conflictModalClose">✕</button>
+  </div>
+  <div class="dlg-body wide">
+    <p id="conflictModalHint" style="margin:0 0 10px;color:var(--text-dim);font-size:12.5px;"></p>
+    <table id="conflictTable">
+      <thead><tr>
+        <th data-tr="col_nr">Nr</th><th data-tr="col_slave">Slave</th><th>Ch</th><th data-tr="col_time">Zeit</th><th data-tr="col_desc">Beschreibung</th>
+      </tr></thead>
+      <tbody id="conflictTbody"></tbody>
+    </table>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" class="ghost" id="conflictModalCloseBtn" data-tr="hwClose">Schließen</button>
+  </div>
+</dialog>
+
 <!-- Timeline context menu — Inhalt wird dynamisch befüllt (Cue getroffen vs. leere Fläche), siehe buildTimelineCtxMenu() -->
 <div class="ctx-menu" id="ctxMenu"></div>
 
@@ -626,7 +689,7 @@
 
 <script>
 /* ==========================================================
-   Open Ignition Studio — Web Edition
+   Open Ignition Studio — Web Edition — v40
    Portable Single-File-App: kein Build, keine Server-Abhängigkeit,
    funktioniert offline per Doppelklick (auch auf Tablets).
 
@@ -655,12 +718,13 @@ const translations = {
     miNew:'🆕 Neuer Zündplan',
     miLoad:'Laden', miSave:'Speichern', miSaveAs:'Speichern unter',
     miExport:'Zündplan Exportieren', miReports:'📄 Listen & Berichte (PDF)',
+    sysCobra:'Cobra',
     cobraExportTitle:'Cobra-Einstellungen', cobraTriggerChannel:'Trigger Channel', cobraTriggerButton:'Trigger Button',
     cobraDeadmanButton:'Deadman Button', cobraReturnChannel:'Return Channel', cobraScriptName:'Script Name',
     miLabels:'🏷️ Etiketten drucken', dlg_label_title:'Etiketten-Format wählen',
     miAbout:'ℹ️ Info',
     noProjectActive:'Kein Zündplan aktiv', noMusicActive:'Musik laden',
-    autoCue:'🪄 Auto-Cue', addCue:'+ Cue', deleteCue:'Löschen', hardwareBtn:'⚙ Module', loadDemo:'Beispiel laden',
+    autoCue:'🪄 Auto-Cue', forceSpacing:'⏱️ 100ms erzwingen', addCue:'+ Cue', deleteCue:'Löschen', hardwareBtn:'⚙ Module', loadDemo:'Beispiel laden',
     btnFieldMapShow:'🗺️ Feldkarte', btnFieldMapHide:'⏱️ Timeline',
     btnFieldMapImg:'🖼️ Bild laden', btnFieldMapAddPos:'+ Position',
     fieldMapHint:'Klick = Tabelle filtern · Ziehen = verschieben · Doppelklick = umbenennen/löschen',
@@ -685,6 +749,8 @@ const translations = {
     statusCues:'Cues', statusSlaves:'Slaves genutzt',
     conflictDouble:'⚠ Mehrfachbelegung erkannt (Kanal/Slave doppelt ohne Flamer/Stepper/Extend)',
     conflictTime:'⚠ Zeitkonflikt: Zündabstand unter 100ms', noConflict:'Keine Konflikte',
+    conflictModalTitle:'⚠️ Konflikte', conflictModalHintDouble:'Diese Cues teilen sich Slave/Kanal, ohne Flamer/Stepper/Extend zu sein:',
+    conflictModalHintTime:'Diese Cues liegen zeitlich weniger als 100ms auseinander:',
     confirmDelete:'Ausgewählte Cues wirklich löschen?', emptyTable:'Noch keine Cues – füge welche hinzu oder lade ein Beispiel.',
     overview:'Übersicht',
     dlg_flamer_title:'Flamer',
@@ -715,12 +781,13 @@ const translations = {
     miNew:'🆕 New Show',
     miLoad:'Load', miSave:'Save', miSaveAs:'Save as',
     miExport:'Export firing plan', miReports:'📄 Lists & reports (PDF)',
+    sysCobra:'Cobra',
     cobraExportTitle:'Cobra settings', cobraTriggerChannel:'Trigger Channel', cobraTriggerButton:'Trigger Button',
     cobraDeadmanButton:'Deadman Button', cobraReturnChannel:'Return Channel', cobraScriptName:'Script Name',
     miLabels:'🏷️ Print labels', dlg_label_title:'Choose label format',
     miAbout:'ℹ️ About',
     noProjectActive:'No firing plan active', noMusicActive:'Load music',
-    autoCue:'🪄 Auto-Cue', addCue:'+ Cue', deleteCue:'Delete', hardwareBtn:'⚙ Modules', loadDemo:'Load sample',
+    autoCue:'🪄 Auto-Cue', forceSpacing:'⏱️ Force 100ms', addCue:'+ Cue', deleteCue:'Delete', hardwareBtn:'⚙ Modules', loadDemo:'Load sample',
     btnFieldMapShow:'🗺️ Field Map', btnFieldMapHide:'⏱️ Timeline',
     btnFieldMapImg:'🖼️ Load image', btnFieldMapAddPos:'+ Position',
     fieldMapHint:'Click = filter table · Drag = move · Double-click = rename/delete',
@@ -745,6 +812,8 @@ const translations = {
     statusCues:'Cues', statusSlaves:'Slaves used',
     conflictDouble:'⚠ Duplicate assignment detected (channel/slave reused without Flamer/Stepper/Extend)',
     conflictTime:'⚠ Time conflict: ignition gap under 100ms', noConflict:'No conflicts',
+    conflictModalTitle:'⚠️ Conflicts', conflictModalHintDouble:'These cues share slave/channel without being Flamer/Stepper/Extend:',
+    conflictModalHintTime:'These cues are less than 100ms apart in time:',
     confirmDelete:'Really delete the selected cues?', emptyTable:'No cues yet — add one or load the sample.',
     overview:'Overview',
 
@@ -818,14 +887,29 @@ function usedSlaveCount(){
 
 /* ---------- conflicts (validators.py) ---------- */
 function checkConflicts(){
-  state.cues.forEach(c=>c.conflict=false);
+  // conflictTime/conflictDouble: pro Cue EINZELN mitgeführt (anders als das grobe "conflict"-
+  // Flag, das nur "irgendein Konflikt" sagt) — damit die Konflikt-Übersicht (renderConflictModal)
+  // beide Konfliktarten sauber getrennt anzeigen kann, auch wenn ein Cue zufällig in BEIDE
+  // Kategorien fällt. Ändert nichts am bisherigen "conflict"-Verhalten (Timeline-Rotfärbung etc.).
+  state.cues.forEach(c=>{ c.conflict=false; c.conflictTime=false; c.conflictDouble=false; });
   let anyTime=false, anyDouble=false;
-  const withIgnition=state.cues.map(c=>({c,ignition:(c.time_ms||0)-(c.delay_ms||0)}));
-  withIgnition.sort((a,b)=>a.ignition-b.ignition);
-  withIgnition.forEach(o=>{ if(o.ignition<100){o.c.conflict=true; anyTime=true;} });
-  for(let i=0;i<withIgnition.length-1;i++){
-    const diff=withIgnition[i+1].ignition-withIgnition[i].ignition;
-    if(diff<100){ withIgnition[i].c.conflict=true; withIgnition[i+1].c.conflict=true; anyTime=true; }
+  // Die 100ms-Mindestabstand-Regel gilt NUR für RaspEasyFire (ein einziger geteilter
+  // Funkkanal, Befehle laufen zwangsweise nacheinander — siehe "100ms erzwingen"). Cobra hat
+  // eine komplett andere Zeit-Beschränkung (max. 2 verschiedene Module pro 0,4s, Fehlercode 22,
+  // siehe checkCobraConstraints()) — die 100ms-Regel hier würde dort nur falsche Konflikte
+  // melden, die physisch gar keine sind.
+  if(state.activeSystem==='raspeasyfire'){
+    const withIgnition=state.cues.map(c=>({c,ignition:(c.time_ms||0)-(c.delay_ms||0)}));
+    withIgnition.sort((a,b)=>a.ignition-b.ignition);
+    withIgnition.forEach(o=>{ if(o.ignition<100){o.c.conflict=true; o.c.conflictTime=true; anyTime=true;} });
+    for(let i=0;i<withIgnition.length-1;i++){
+      const diff=withIgnition[i+1].ignition-withIgnition[i].ignition;
+      if(diff<100){
+        withIgnition[i].c.conflict=true; withIgnition[i].c.conflictTime=true;
+        withIgnition[i+1].c.conflict=true; withIgnition[i+1].c.conflictTime=true;
+        anyTime=true;
+      }
+    }
   }
   const usage={};
   state.cues.forEach(c=>{
@@ -836,10 +920,21 @@ function checkConflicts(){
   Object.values(usage).forEach(list=>{
     if(list.length>1){
       const safe=list.every(c=>/flamer|stepper|extend/i.test(c.desc||''));
-      if(!safe){ anyDouble=true; list.forEach(c=>c.conflict=true); }
+      if(!safe){ anyDouble=true; list.forEach(c=>{ c.conflict=true; c.conflictDouble=true; }); }
     }
   });
+  updateForceSpacingButtonState(anyTime);
   return anyDouble?'double':(anyTime?'time':null);
+}
+// Lässt den "100ms erzwingen"-Button im Normalzustand bewusst unauffällig (grau) — es ist eine
+// Notfall-Funktion, kein regulärer Schritt, und soll nicht wie Auto-Cue ins Auge springen.
+// Erst wenn echte Zeitkonflikte (<100ms) vorliegen, springt er auf Rot/Fett um — fungiert so
+// nebenbei als Live-Indikator, ob die Funktion gerade überhaupt etwas zu tun hätte.
+function updateForceSpacingButtonState(hasTimeConflicts){
+  const btn = $('#btnForceSpacing');
+  if(!btn) return;
+  btn.classList.toggle('force-spacing-active', !!hasTimeConflicts);
+  btn.classList.toggle('force-spacing-idle', !hasTimeConflicts);
 }
 
 /* ---------- sorting (models.py set_data) ---------- */
@@ -1437,7 +1532,7 @@ document.addEventListener('keydown', e=>{
     state.isPlaying ? pausePlayback() : playPlayback();
     return;
   }
-  if(e.key.toLowerCase()==='c' && !e.ctrlKey && !e.metaKey && !e.altKey){
+  if((e.key.toLowerCase()==='c' || e.key.toLowerCase()==='n') && !e.ctrlKey && !e.metaKey && !e.altKey){
     e.preventDefault();
     openCueModal(null, {time_ms: state.currentTimeMs});
     return;
@@ -1470,7 +1565,6 @@ document.addEventListener('keydown', e=>{
   state.cues = state.cues.filter(c=>!state.selected.has(c.id));
   state.selected.clear();
   render();
-  autosave();
 });
 
 /* ==========================================================
@@ -1739,6 +1833,14 @@ function render(){
       tbody.appendChild(rowEl);
     });
   }
+  // Markierten Cue (z.B. per Klick in der Timeline oben ausgewählt) unten automatisch in den
+  // sichtbaren Bereich scrollen — vorher musste man von Hand runterscrollen, um ihn in der
+  // Liste zu finden. "nearest" verhindert einen unnötigen Sprung, falls die Zeile eh schon
+  // sichtbar ist (z.B. nach einem Klick direkt in der Liste selbst).
+  if(state.selected.size===1){
+    const selRow = tbody.querySelector(`tr[data-cue-id="${[...state.selected][0]}"]`);
+    if(selRow) selRow.scrollIntoView({block:'nearest', behavior:'smooth'});
+  }
 
   $('#pillCues').textContent = state.cues.length;
   $('#footCues').textContent = state.cues.length;
@@ -1747,10 +1849,19 @@ function render(){
   $('#totalPrice').textContent = formatPrice(total) + ' €';
   $('#footSelected').textContent = state.selected.size>0 ? (state.selected.size+' '+tr('selectedCount')) : '';
 
+  // "100ms erzwingen" ist eine reine RaspEasyFire-Notfallfunktion (geteilter Funkkanal) —
+  // bei Cobra gilt eine andere Zeit-Regel (Fehlercode 22), daher dort ausgeblendet statt nur
+  // grau, sonst würde der Button suggerieren, er würfe hier etwas Sinnvolles aus.
+  $('#btnForceSpacing').style.display = state.activeSystem==='raspeasyfire' ? '' : 'none';
+
   const banner = $('#conflictBanner'), footConflict = $('#footConflict');
+  state._lastConflictState = conflictState;
   if(conflictState==='double'){ banner.textContent=tr('conflictDouble'); banner.className='show'; footConflict.textContent=tr('conflictDouble'); }
   else if(conflictState==='time'){ banner.textContent=tr('conflictTime'); banner.className='show warn'; footConflict.textContent=tr('conflictTime'); }
   else { banner.className=''; footConflict.textContent=tr('noConflict'); }
+  // Modal ist offen und es gibt noch Konflikte (z.B. nach einer Verschiebung während das
+  // Fenster offen war) → Inhalt live nachziehen, statt veraltete Zeilen stehen zu lassen.
+  if($('#conflictModal').open) renderConflictModal();
 
   $$('[data-select]').forEach(cb=> cb.addEventListener('change', e=>{
     const id=Number(e.target.dataset.select);
@@ -1762,6 +1873,63 @@ function render(){
   drawTimeline();
   autosave();
 }
+
+// Listet alle aktuell konfliktbehafteten Cues (c.conflict===true, von checkConflicts() gesetzt)
+// kompakt in einem eigenen Fenster auf — Klick auf den Banner oben öffnet das, Klick auf eine
+// Zeile hier wählt den Cue aus und scrollt unten in der Gesamtliste automatisch zu ihm hin
+// (nutzt denselben scrollIntoView-Mechanismus wie render()).
+function renderConflictModal(){
+  $('#conflictModalHint').textContent = '';
+  const tbody = $('#conflictTbody');
+  tbody.innerHTML = '';
+
+  const timeCues = state.cues.filter(c=>c.conflictTime).sort((a,b)=>((a.time_ms||0)-(a.delay_ms||0))-((b.time_ms||0)-(b.delay_ms||0)));
+  const doubleCues = state.cues.filter(c=>c.conflictDouble).sort((a,b)=>(a.slave-b.slave)||(a.channel-b.channel)||((a.time_ms||0)-(b.time_ms||0)));
+
+  if(timeCues.length===0 && doubleCues.length===0){
+    tbody.innerHTML = `<tr><td colspan="5" style="color:var(--text-faint);">${tr('noConflict')}</td></tr>`;
+    return;
+  }
+
+  const addGroupHeader = (text, colorVar)=>{
+    const tr0 = document.createElement('tr');
+    tr0.innerHTML = `<td colspan="5" style="font-family:var(--sans);font-weight:600;font-size:11.5px;
+      text-transform:uppercase;letter-spacing:.04em;color:${colorVar};padding-top:12px;cursor:default;">${escapeHtml(text)}</td>`;
+    tbody.appendChild(tr0);
+  };
+  const addCueRow = c=>{
+    const ignition = (c.time_ms||0)-(c.delay_ms||0);
+    const rowEl = document.createElement('tr');
+    rowEl.innerHTML = `
+      <td>${c.nr_display}</td><td>${c.slave?c.slave:'Auto'}${cobraBankSuffix(c.slave||0)}</td><td>${c.channel?c.channel:'-'}</td>
+      <td>${formatMs(ignition)}</td><td>${escapeHtml(c.desc||'')}</td>`;
+    rowEl.addEventListener('click', ()=>{
+      state.selected.clear();
+      state.selected.add(c.id);
+      $('#conflictModal').close();
+      render();
+    });
+    tbody.appendChild(rowEl);
+  };
+
+  // Zeitkonflikte (<100ms Zündabstand) zuerst — betreffen IMMER alle Slaves/Kanäle gemeinsam
+  // (ein Cue kann in beiden Gruppen auftauchen, falls er sowohl zu eng dran ist als auch sich
+  // einen Kanal teilt — wird dann auch zweimal gelistet, einmal pro Grund).
+  if(timeCues.length>0){
+    addGroupHeader(`⏱ ${tr('conflictModalHintTime')}`, 'var(--warn)');
+    timeCues.forEach(addCueRow);
+  }
+  if(doubleCues.length>0){
+    addGroupHeader(`⎘ ${tr('conflictModalHintDouble')}`, 'var(--danger)');
+    doubleCues.forEach(addCueRow);
+  }
+}
+$('#conflictBanner').addEventListener('click', ()=>{
+  renderConflictModal();
+  $('#conflictModal').showModal();
+});
+$('#conflictModalClose').addEventListener('click', ()=> $('#conflictModal').close());
+$('#conflictModalCloseBtn').addEventListener('click', ()=> $('#conflictModal').close());
 
 function renderPositionTabs(){
   const wrap = $('#posTabs');
@@ -2278,11 +2446,8 @@ function exportCobraCsv(){
     return dur>20000;
   }).length;
   const s = state.cobraSettings;
-  // Script Name: wenn nicht manuell gesetzt, automatisch den Zündplan-/Projektnamen nehmen —
-  // muss nicht separat eingetippt werden, kann aber weiterhin überschrieben werden.
-  const effectiveScriptName = s.scriptName || (state.projectName||'').replace(/\.(json|zpl)$/i,'') || '';
   const metaHeader = '#Trigger Channel,#Trigger Button,#Deadman Button,#Return Channel,#AudioBox Filename,#Script Name,#Disable Firing Button,#Alternate Firing Button,#Alternate 2 Firing Button,#SMPTE Timecode';
-  const metaValues = [s.triggerChannel, s.triggerButton, s.deadmanButton, s.returnChannel, state.music.name||'', effectiveScriptName, s.disableFiringButton, s.alternateFiringButton, s.alternate2FiringButton, s.smpteTimecode].join(',');
+  const metaValues = [s.triggerChannel, s.triggerButton, s.deadmanButton, s.returnChannel, state.music.name||'', s.scriptName, s.disableFiringButton, s.alternateFiringButton, s.alternate2FiringButton, s.smpteTimecode].join(',');
   const dataHeader = '#Event Time,#Channel,#Cue,#Firework Name';
 
   // WICHTIG (korrigiert): "Channel" = physisches Modul (unser slave-Feld), "Cue" = der
@@ -2306,7 +2471,8 @@ function exportCobraCsv(){
   const out = [metaHeader, metaValues, dataHeader, ...rows, 'END'].join('\n');
   const blob = new Blob([out], {type:'text/plain'});
   const url = URL.createObjectURL(blob);
-  const csvName = (state.projectName||'zuendplan').replace(/\.json$/i,'') + '.csv';
+  // FIX: analog zu exportZPL() - auch eine vorhandene .zpl-Endung entfernen, nicht nur .json.
+  const csvName = (state.projectName||'zuendplan').replace(/\.(json|zpl)$/i,'') + '.csv';
   const a = document.createElement('a'); a.href=url; a.download=csvName; a.click();
   URL.revokeObjectURL(url);
 
@@ -2363,9 +2529,13 @@ function parseZplFile(text){
     const row = {};
     headerCols.forEach((name,idx)=>{ row[name] = vals[idx]!==undefined ? vals[idx] : ''; });
 
-    // WICHTIG (1:1 wie im Original): time_ms kommt aus "Ignitiontime", NICHT "Breaktime" —
-    // Delay wird separat aus der eigenen "Delay"-Spalte gelesen, nicht daraus zurückgerechnet.
-    let ms = parseZplTime(row['Ignitiontime']||'00:00.000');
+    // FIX: time_ms muss aus "Breaktime" gelesen werden, nicht aus "Ignitiontime"!
+    // Beim Export (exportZPL) gilt: Breaktime = internes time_ms (Effektzeitpunkt),
+    // Ignitiontime = time_ms - delay_ms (echte Zündzeit, nur zur Anzeige/Export).
+    // Wurde hier Ignitiontime statt Breaktime gelesen, zog die App beim Laden den Delay
+    // ein zweites Mal ab -> jeder Cue mit Delay>0 (Steigzeit) landete um genau den
+    // Delay-Betrag zu früh im Zündplan (bestätigter Re-Import-Bug, kein Feature).
+    let ms = parseZplTime(row['Breaktime']||row['Ignitiontime']||'00:00.000');
     if(ms < 100) ms = 100; // Hardware-Minimum, wie im Original
     const desc = row['Description']||'';
     const item = {
@@ -2387,11 +2557,12 @@ function parseZplFile(text){
 // genutzten Slaves/Kanälen — ZPL selbst enthält keine eigene Modul-Registrierung (nur
 // Slave+Kanal pro Cue), daher lässt sich der Modul-Bedarf nur ableiten, nicht 1:1 einlesen.
 // Kapazität wird auf die nächstgrößere Standardgröße (16/32 für RaspEasyFire) aufgerundet.
-// Ein Cobra-"Slave"-Eintrag entspricht immer genau EINER Bank (max. 18 Cues) — 36M/72M
-// werden nicht mehr als ein Eintrag mit 36/72 Kanälen abgebildet, sondern als mehrere
-// 18er-Bank-Einträge (siehe hwAddBtn). Kapazität bleibt daher für Cobra immer 18.
 function capacityForSystem(system, maxChannel){
-  if(system==='cobra') return 18;
+  if(system==='cobra'){
+    if(maxChannel<=18) return 18;
+    if(maxChannel<=36) return 36;
+    return 72;
+  }
   return maxChannel<=16 ? 16 : 32;
 }
 function reconstructHardwareFromCues(cues, system){
@@ -2482,7 +2653,10 @@ function exportZPL(){
   const blob = new Blob([out], {type:'text/plain'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const zplName = (state.projectName||'zuendplan').replace(/\.json$/i,'') + '.zpl';
+  // FIX: Beim Export nur ".json" zu entfernen reicht nicht, wenn der geladene Dateiname
+  // schon auf ".zpl" endet (z.B. nach einem Re-Export) -> das ergab "Datei.zpl.zpl".
+  // Jetzt wird eine schon vorhandene .json- ODER .zpl-Endung zuerst entfernt.
+  const zplName = (state.projectName||'zuendplan').replace(/\.(json|zpl)$/i,'') + '.zpl';
   a.href = url; a.download = zplName; a.click();
   URL.revokeObjectURL(url);
   const flamerCount = state.cues.filter(c=>c.type==='flamer_object').length;
@@ -2861,7 +3035,11 @@ $('#btnDeleteCue').addEventListener('click', ()=>{
 // Kanalzahl-Optionen je Zielsystem — Cobra-Module fassen 18/36/72 Cues, RaspEasyFire 16/32.
 // Auto-Cue selbst braucht dafür keine Anpassung, es liest die Kapazität ohnehin generisch
 // aus cfg.channels (siehe runAutoPatch: capacity:nextModule.channels).
-const HW_CHANNEL_OPTIONS = { raspeasyfire:[16,32], cobra:[18] };
+const HW_CHANNEL_OPTIONS = { raspeasyfire:[16,32], cobra:[18,36,72] };
+// FIX: Standard-Kanalzahl für ein neu angelegtes Modul — vorher wurde ohne "selected" immer
+// einfach die erste Option im <select> genommen (bei RaspEasyFire also 16), obwohl die
+// meisten Boxen heute 32 Kanäle haben.
+const HW_DEFAULT_CHANNELS = { raspeasyfire:32, cobra:18 };
 function channelOptionsHtml(system, selected){
   const opts = HW_CHANNEL_OPTIONS[system] || HW_CHANNEL_OPTIONS.raspeasyfire;
   return opts.map(n=>`<option value="${n}" ${n===selected?'selected':''}>${n}</option>`).join('');
@@ -2981,14 +3159,21 @@ function renderHardwareTable(){
     $('#cobraDeadmanButton2').value = s.deadmanButton;
     $('#cobraReturnChannel2').value = s.returnChannel;
     $('#cobraScriptName2').value = s.scriptName;
-    // Leer lassen = beim Export automatisch der Zündplan-/Projektname (siehe exportCobraCsv) —
-    // Platzhalter zeigt das direkt an, statt dass man's erst ausprobieren muss.
     $('#cobraScriptName2').placeholder = state.projectName
       ? (state.lang==='de' ? `automatisch: ${state.projectName}` : `automatic: ${state.projectName}`)
       : '';
   }
   refreshHwAddForm();
   updateHwSummary();
+}
+// Blendet je nach aktivem System die passende Eingabe im "Hinzufügen"-Formular ein/aus —
+// RaspEasyFire: normale Kanalzahl-Auswahl (16/32, unverändert wie bisher).
+// Cobra: Modultyp-Auswahl (18M/36M/72M), die beim Hinzufügen automatisch die passende
+// Anzahl 18er-Bank-Zeilen anlegt (siehe hwAddBtn-Handler).
+function refreshHwAddForm(){
+  const isCobra = state.activeSystem==='cobra';
+  $('#hwNewChannels').style.display = isCobra ? 'none' : '';
+  $('#hwNewCobraType').style.display = isCobra ? '' : 'none';
 }
 $('#cobraTriggerChannel2').addEventListener('change', e=>{ const v=e.target.value.trim(); state.cobraSettings.triggerChannel = v===''? '' : (parseInt(v)||0); autosave(); });
 $('#cobraTriggerButton2').addEventListener('change', e=>{ state.cobraSettings.triggerButton = parseInt(e.target.value)||0; autosave(); });
@@ -3005,18 +3190,9 @@ function updateHwSummary(){
     ? tr('hwSummaryEmpty')
     : tr('hwSummary').replace('{n}', modules.length).replace('{ch}', totalCh);
 }
-// Blendet je nach aktivem System die passende Eingabe im "Hinzufügen"-Formular ein/aus —
-// RaspEasyFire: normale Kanalzahl-Auswahl (16/32, unverändert wie bisher).
-// Cobra: Modultyp-Auswahl (18M/36M/72M), die beim Hinzufügen automatisch die passende
-// Anzahl 18er-Bank-Zeilen anlegt (siehe hwAddBtn-Handler).
-function refreshHwAddForm(){
-  const isCobra = state.activeSystem==='cobra';
-  $('#hwNewChannels').style.display = isCobra ? 'none' : '';
-  $('#hwNewCobraType').style.display = isCobra ? '' : 'none';
-}
 $('#btnHardware').addEventListener('click', ()=>{
   renderHardwareTable();
-  $('#hwNewChannels').innerHTML = channelOptionsHtml(state.activeSystem, null);
+  $('#hwNewChannels').innerHTML = channelOptionsHtml(state.activeSystem, HW_DEFAULT_CHANNELS[state.activeSystem] || 32);
   refreshHwAddForm();
   updateHwDefaultHint();
   $('#hwModal').showModal();
@@ -3062,8 +3238,8 @@ $('#hwAddBtn').addEventListener('click', ()=>{
       };
     });
   } else {
-    // RaspEasyFire — 1:1 unverändertes Original-Verhalten, bewusst keine zusätzliche Prüfung.
-    state.hardware[uidBase] = { system: state.activeSystem, slave: baseSlave, channels: parseInt($('#hwNewChannels').value)||16, description: desc };
+    // RaspEasyFire — 1:1 unverändertes Verhalten.
+    state.hardware[uidBase] = { system: state.activeSystem, slave: baseSlave, channels: parseInt($('#hwNewChannels').value)||32, description: desc };
   }
 
   $('#hwNewUid').value=''; $('#hwNewDesc').value=''; $('#hwNewUid').focus();
@@ -3085,6 +3261,74 @@ $('#hwAddBtn').addEventListener('click', ()=>{
    verloren (daher die Sicherheitsabfrage weiter unten).
    Rührt niemals Zeiten (time_ms/delay_ms) an.
    ========================================================== */
+
+/* ---------- Notfall: 100ms-Mindestabstand erzwingen ----------
+   NOTFALL-FUNKTION, kein regulärer Workflow-Schritt: schiebt Cues, deren Zündzeit
+   (time_ms - delay_ms, exakt wie in checkConflicts()) weniger als 100ms Abstand zur
+   vorherigen hat, zwangsweise um genau so viel nach hinten, dass 100ms erreicht sind.
+   Läuft dafür chronologisch (sortiert nach Zündzeit) durch und kettet die Verschiebung
+   weiter, falls dadurch der nächste Cue wiederum zu nah rückt.
+   Die Steigzeit (delay_ms) bleibt dabei unangetastet — verschoben wird time_ms (also auch
+   der Effekt-/Musikzeitpunkt), damit Zündzeit = time_ms - delay_ms danach wirklich stimmt.
+   Das bedeutet: der Effekt läuft danach ggf. nicht mehr exakt zur Musik, wie ursprünglich
+   geplant — das ist der Preis dieser Funktion und muss hinterher manuell geprüft werden. */
+function forceMinSpacing(){
+  if(state.cues.length===0){ showToast(state.lang==='de'?'Keine Cues vorhanden.':'No cues present.', 'warn'); return; }
+
+  // Vorab zählen, wie viele Cues überhaupt betroffen wären, rein informativ im Dialog —
+  // ändert hier noch nichts, die eigentliche Verschiebung passiert erst in runForceMinSpacing().
+  const sortedPreview = state.cues.slice().sort((a,b)=>{
+    const ia=(a.time_ms||0)-(a.delay_ms||0), ib=(b.time_ms||0)-(b.delay_ms||0);
+    return ia-ib;
+  });
+  let affected = 0, prev = null;
+  sortedPreview.forEach(c=>{
+    const ign = (c.time_ms||0)-(c.delay_ms||0);
+    const minAllowed = prev===null ? Math.max(ign,100) : prev+100;
+    if(ign < minAllowed) affected++;
+    prev = Math.max(ign, minAllowed);
+  });
+
+  const de = state.lang==='de';
+  $('#forceSpacingTitle').textContent = de ? '⚠️ Notfall-Funktion' : '⚠️ Emergency function';
+  $('#forceSpacingBody').innerHTML =
+    (de
+      ? `Verschiebt automatisch alle Cues, deren Zündzeit weniger als 100ms Abstand zur vorherigen hat, bis der Mindestabstand erreicht ist. Dabei kann sich der gesamte Zündplan ab dem ersten Konflikt zeitlich nach hinten verschieben — inklusive Effekt-/Musikzeitpunkt (die Steigzeit bleibt erhalten, aber der Cue selbst rutscht).\n\n<b>Betroffen wären aktuell: ${affected} Cue(s).</b>\n\nNutze diese Funktion NUR, wenn der Zündplan dringend fertig werden muss und keine Zeit mehr für eine saubere manuelle Korrektur bleibt. Kontrolliere das Ergebnis danach unbedingt sorgfältig (Timeline + Musik-Sync)!\n\nDiese Aktion liegt im Undo-Verlauf (Strg+Z macht sie rückgängig).`
+      : `Automatically shifts every cue whose ignition time is less than 100ms after the previous one, until the minimum spacing is met. This can push the whole show later in time from the first conflict onward — including the effect/music timing (the rise time/delay itself is kept, but the cue as a whole moves).\n\n<b>Currently affected: ${affected} cue(s).</b>\n\nOnly use this when the show absolutely must be finished and there is no time left for a proper manual fix. Carefully review the result afterwards (timeline + music sync)!\n\nThis action is kept in the undo history (Ctrl+Z reverts it).`
+    ).replace(/\n/g,'<br>');
+  $('#forceSpacingConfirm').disabled = affected===0;
+  $('#forceSpacingModal').showModal();
+}
+function runForceMinSpacing(){
+  $('#forceSpacingModal').close();
+
+  const sorted = state.cues.slice().sort((a,b)=>{
+    const ia=(a.time_ms||0)-(a.delay_ms||0), ib=(b.time_ms||0)-(b.delay_ms||0);
+    return ia-ib;
+  });
+
+  let pushed = 0;
+  let prevIgnition = null;
+  sorted.forEach(c=>{
+    let ignition = (c.time_ms||0)-(c.delay_ms||0);
+    const minAllowed = prevIgnition===null ? Math.max(ignition,100) : prevIgnition+100;
+    if(ignition < minAllowed){
+      const delta = minAllowed - ignition;
+      c.time_ms = (c.time_ms||0) + delta;
+      ignition = minAllowed;
+      pushed++;
+    }
+    prevIgnition = ignition;
+  });
+
+  checkConflicts();
+  render();
+  autosave();
+  showToast(pushed>0
+    ? (state.lang==='de' ? `${pushed} Cue(s) zeitlich verschoben, um 100ms-Mindestabstand einzuhalten.` : `${pushed} cue(s) shifted to enforce the 100ms minimum spacing.`)
+    : (state.lang==='de' ? 'Keine Verschiebung nötig — alle Zündzeiten hatten bereits ≥100ms Abstand.' : 'No shift needed — all ignition times already had ≥100ms spacing.'), 'ok');
+}
+
 function runAutoPatch(){
   const modulesAll = Object.values(state.hardware).sort((a,b)=>a.slave-b.slave);
   if(modulesAll.length===0){ showToast(tr('autoCueNoHw'), 'warn'); return; }
@@ -3185,6 +3429,10 @@ function runAutoPatch(){
   showToast(msg, (noPosCount||hwLimitCount) ? 'warn' : 'ok');
 }
 $('#btnAutoCue').addEventListener('click', runAutoPatch);
+$('#btnForceSpacing').addEventListener('click', forceMinSpacing);
+$('#forceSpacingConfirm').addEventListener('click', runForceMinSpacing);
+$('#forceSpacingCancel').addEventListener('click', ()=> $('#forceSpacingModal').close());
+$('#forceSpacingClose').addEventListener('click', ()=> $('#forceSpacingModal').close());
 
 
 /* ---------- language toggle ---------- */
@@ -3225,6 +3473,24 @@ $('#menuDropdown').addEventListener('click', e=>{
   else if(action==='about') $('#aboutModal').showModal();
 });
 $('#btnSaveQuick').addEventListener('click', ()=> saveProject(state.projectName || 'zuendplan.json'));
+
+/* ---------- About-Fenster (Menü → Info) ----------
+   innerHTML gerendert statt über das generische [data-tr]/textContent-System, das reinen
+   Text erwartet. renderAboutModal() wird beim Start UND bei jedem Sprachwechsel neu
+   aufgerufen, damit der Text immer zur aktuell gewählten Sprache passt. */
+const DEV_NAME = 'Christian Röhrle';
+const DEV_MAIL = 'christian.roehrle@gmail.com';
+function renderAboutModal(){
+  const de = state.lang === 'de';
+  $('#aboutModalTitle').textContent = de ? 'Info' : 'About';
+  $('#aboutModalBody').innerHTML = `
+    <div class="app-name">Open Ignition Studio</div>
+    <div class="app-ver">v40 – Developer Preview</div>
+    <div>${de ? 'Entwickelt von' : 'Developed by'}<br><b style="color:var(--text)">${DEV_NAME}</b><br><a href="mailto:${DEV_MAIL}">${DEV_MAIL}</a></div>
+  `;
+}
+renderAboutModal();
+$('#aboutModalClose').addEventListener('click', ()=> $('#aboutModal').close());
 
 /* ---------- project pill ---------- */
 $('#pillProjectClear').addEventListener('click', e=>{
@@ -3270,7 +3536,7 @@ function loadProject(json, name){
   $('#activeSystemSelect').value = state.activeSystem;
   refreshFieldPosDatalist();
   if(state.view==='fieldmap') renderFieldMap();
-  if(data.lang){ state.lang=data.lang; $('#langLabel').textContent=state.lang.toUpperCase(); $$('[data-tr]').forEach(el=> el.textContent=tr(el.dataset.tr)); }
+  if(data.lang){ state.lang=data.lang; $('#langLabel').textContent=state.lang.toUpperCase(); $$('[data-tr]').forEach(el=> el.textContent=tr(el.dataset.tr)); renderAboutModal(); }
   // Name kommt entweder von der geöffneten Datei (name-Parameter) oder — beim automatischen
   // Wiederherstellen aus dem Autosave, wo es keine "echte" Datei gibt — aus dem zuletzt
   // bekannten Projektnamen, der im Autosave selbst mitgespeichert wird.
@@ -3400,11 +3666,12 @@ $('#fileInput').addEventListener('change', async e=>{
 
 /* ---------- Undo/Redo ----------
    Statt an jeder einzelnen Änderungsstelle im Code manuell einen Undo-Schritt zu erzeugen
-   (fehleranfällig, leicht zu vergessen), wird hier an die bereits an ~17 Stellen im Code nach
-   JEDER relevanten Änderung aufgerufene autosave()-Funktion angedockt: Vor dem eigentlichen
-   Speichern wird der VORHERIGE Stand auf den Undo-Stack gelegt, wenn er sich vom aktuellen
-   unterscheidet. So bekommt jede bestehende Änderungsstelle automatisch Undo-Fähigkeit, ohne
-   dass an der eigentlichen Editier-Logik irgendwas geändert werden musste.
+   (fehleranfällig, leicht zu vergessen), wird hier an die bereits an vielen Stellen im Code
+   nach JEDER relevanten Änderung aufgerufene autosave()-Funktion angedockt: Vor dem
+   eigentlichen Speichern wird der VORHERIGE Stand auf den Undo-Stack gelegt, wenn er sich
+   vom aktuellen unterscheidet. So bekommt jede bestehende Änderungsstelle automatisch
+   Undo-Fähigkeit, ohne dass an der eigentlichen Editier-Logik irgendwas geändert werden
+   musste.
    Snapshots enthalten bewusst nur die eigentlichen Show-Daten (Cues, Hardware, Feldkarten-
    Positionen) — nicht Projektname/Datei-Handle/Musik, damit Undo nicht versehentlich den
    Dateibezug verändert oder unnötige "Musik neu laden"-Hinweise auslöst. */
@@ -3471,6 +3738,7 @@ $('#btnRedo').addEventListener('click', redo);
    der Tab versehentlich geschlossen wird), siehe tryRestoreAutosave(). */
 function updateAutosaveStatus(){
   const el = $('#footAutosave');
+  if(!el) return;
   if(!lastSavedAt){ el.textContent = ''; return; }
   const secs = Math.round((Date.now()-lastSavedAt)/1000);
   const de = state.lang==='de';
@@ -3482,10 +3750,10 @@ function updateAutosaveStatus(){
 }
 setInterval(updateAutosaveStatus, 1000);
 
-/* ---------- autosave ---------- */
-// autosaveRaw(): schreibt nur ins localStorage, OHNE einen Undo-Checkpoint zu erzeugen —
-// wird von undo()/redo() selbst benutzt, damit ein Rückgängig-Schritt nicht versehentlich
-// wieder einen neuen Undo-Eintrag für sich selbst anlegt.
+/* ---------- autosave ----------
+   autosaveRaw(): schreibt nur ins localStorage, OHNE einen Undo-Checkpoint zu erzeugen —
+   wird von undo()/redo() selbst benutzt, damit ein Rückgängig-Schritt nicht versehentlich
+   wieder einen neuen Undo-Eintrag für sich selbst anlegt. */
 function autosaveRaw(){
   try{
     localStorage.setItem('ignitionStudioAutosave', serializeProjectLight());
@@ -3565,8 +3833,12 @@ $('#activeSystemSelect').addEventListener('change', e=>{
   // Falls der Flamer-Dialog gerade offen ist, Vorschau/Blockade sofort neu bewerten,
   // statt erst beim nächsten Tippen im Dauer-Feld.
   if($('#flamerModal').open) updateFlamerValidation();
-  // Falls das Modul-Fenster gerade offen ist, Kanal-Optionen beim Hinzufügen sofort anpassen.
-  if($('#hwModal').open){ $('#hwNewChannels').innerHTML = channelOptionsHtml(state.activeSystem, null); refreshHwAddForm(); }
+  // Falls das Modul-Fenster gerade offen ist, Kanal-Optionen/Formular beim Hinzufügen sofort anpassen.
+  if($('#hwModal').open){
+    $('#hwNewChannels').innerHTML = channelOptionsHtml(state.activeSystem, HW_DEFAULT_CHANNELS[state.activeSystem] || 32);
+    refreshHwAddForm();
+    renderHardwareTable();
+  }
 });
 
 // Wie viele Cues nutzen dieses Positions-Token, und hat mindestens einer davon einen
@@ -3790,33 +4062,10 @@ window.addEventListener('resize', drawTimeline);
 
 /* ---------- init ---------- */
 if(!tryRestoreAutosave()){ loadMyModulesTemplate(true); render(); }
-// Erster Vergleichs-Stand für Undo — erst NACH dem initialen Laden setzen, sonst würde der
-// allererste echte Bearbeitungsschritt fälschlich als "keine Änderung" übersprungen.
+// Erst NACH dem initialen Laden setzen, sonst würde der allererste Zustand (leer oder
+// wiederhergestelltes Autosave) selbst schon fälschlich als rückgängig machbarer Schritt zählen.
 lastSnapshot = snapshotState();
 updateUndoRedoButtons();
-
-/* ---------- About-Fenster — zweisprachig ---------- */
-// Inhalte enthalten Formatierung (fett, Links, Absätze) und werden daher gezielt per
-// innerHTML gerendert statt über das generische [data-tr]/textContent-System, das reinen
-// Text erwartet. renderAboutModal() wird beim Start UND bei jedem Sprachwechsel neu
-// aufgerufen, damit der Text immer zur aktuell gewählten Sprache passt.
-const DEV_NAME = 'Christian Röhrle';
-const DEV_MAIL = 'christian.roehrle@gmail.com';
-
-function renderAboutModal(){
-  const de = state.lang === 'de';
-  $('#aboutModalTitle').textContent = de ? 'Info' : 'About';
-  $('#aboutModalBody').innerHTML = `
-    <div class="app-name">Open Ignition Studio</div>
-    <div class="app-ver">v0.38 – Developer Preview</div>
-    <div>${de ? 'Entwickelt von' : 'Developed by'}<br><b style="color:var(--text)">${DEV_NAME}</b><br><a href="mailto:${DEV_MAIL}">${DEV_MAIL}</a></div>
-  `;
-}
-
-renderAboutModal();
-
-/* ---------- About-Fenster (Menü → Info) ---------- */
-$('#aboutModalClose').addEventListener('click', ()=> $('#aboutModal').close());
 </script>
 </body>
 </html>
