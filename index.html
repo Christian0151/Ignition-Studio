@@ -39,7 +39,7 @@
   ::-webkit-scrollbar-corner{background:var(--bg-2);}
   ::selection{background:var(--brand-dim);color:#fff;}
   button{font-family:var(--sans);background:var(--panel-2);color:var(--text);border:1px solid var(--border);
-    padding:7px 13px;font-size:12px;letter-spacing:.02em;cursor:pointer;border-radius:3px;transition:background .12s,border-color .12s;}
+    padding:7px 13px;font-size:12px;line-height:1.35;letter-spacing:.02em;cursor:pointer;border-radius:3px;transition:background .12s,border-color .12s;}
   button:hover{background:var(--panel-3);border-color:var(--text-faint);}
   button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:1px;}
   button.primary{background:var(--brand);border-color:var(--brand);color:var(--brand-text);font-weight:700;}
@@ -763,6 +763,9 @@ const translations = {
     tag_backup:'BACKUP', tag_stepper:'STEPPER', tag_nobutton:'NOBUTTON',
     tag_extend:'EXTEND', ctx_remove_func:'Funktion entfernen',
     ctx_new:'Neu', ctx_sequence:'Sequenz', ctx_flamer:'Flamer',
+    ctx_copy:'Kopieren (Strg+C)', ctx_paste:'Einfügen (Strg+V)',
+    toastCopied:'{n} Cue(s) kopiert.', toastPasted:'{n} Cue(s) eingefügt.',
+    toastClipboardEmpty:'Zwischenablage ist leer.', toastNothingToCopy:'Keine Cues ausgewählt.',
     dlg_stepper_title:'Sequenz Generator', stepperInfoBold:'Sequenz:', stepperInfo:'Mehrere Kanäle nacheinander',
     lbl_start_ch:'Start Kanal:', lbl_count:'Anzahl:', lbl_interval:'Intervall:',
     ctx_del:'❌ Löschen', stepperChLimit:' – Kanal-Limit (32) erreicht, nicht erstellt: ',
@@ -827,6 +830,9 @@ const translations = {
     tag_backup:'BACKUP', tag_stepper:'STEPPER', tag_nobutton:'NOBUTTON',
     tag_extend:'EXTEND', ctx_remove_func:'Remove function',
     ctx_new:'New', ctx_sequence:'Sequence', ctx_flamer:'Flamer',
+    ctx_copy:'Copy (Ctrl+C)', ctx_paste:'Paste (Ctrl+V)',
+    toastCopied:'{n} cue(s) copied.', toastPasted:'{n} cue(s) pasted.',
+    toastClipboardEmpty:'Clipboard is empty.', toastNothingToCopy:'No cues selected.',
     dlg_stepper_title:'Sequence Generator', stepperInfoBold:'Sequence:', stepperInfo:'multiple channels in succession',
     lbl_start_ch:'Start Channel:', lbl_count:'Count:', lbl_interval:'Interval:',
     ctx_del:'❌ Delete', stepperChLimit:' – channel limit (32) reached, not created: ',
@@ -862,7 +868,8 @@ const state = {
   currentTimeMs:0,
   isPlaying:false,
   music:{ name:null, buffer:null, ctx:null, sourceNode:null, startedAtCtxTime:0, waveformPeaks:null, fileBlob:null },
-  ctxMenuTimeMs:0
+  ctxMenuTimeMs:0,
+  clipboardCues:[] // Strg+C/Strg+V — Port von copy_selected_cues()/paste_cues_at_current_time() aus main_window.py
 };
 
 const $ = sel => document.querySelector(sel);
@@ -1469,6 +1476,9 @@ function buildTimelineCtxMenu(cue, timeMs){
       {a:'sequenz', i:'✨', l:tr('ctx_sequence')},
       {a:'flamer', i:'🔥', l:tr('ctx_flamer')},
       'sep',
+      {a:'copy', i:'📋', l:tr('ctx_copy')},
+      {a:'paste', i:'📄', l:tr('ctx_paste')},
+      'sep',
       {a:'tag-BACKUP', i:'🏷️', l:tr('tag_backup')},
       {a:'tag-STEPPER', i:'🏷️', l:tr('tag_stepper')},
       {a:'tag-NOBUTTON', i:'🏷️', l:tr('tag_nobutton')},
@@ -1481,7 +1491,10 @@ function buildTimelineCtxMenu(cue, timeMs){
     items = [
       {a:'neu', i:'➕', l:tr('ctx_new')+' ('+formatMs(timeMs)+')'},
       {a:'sequenz', i:'✨', l:tr('ctx_sequence')},
-      {a:'flamer', i:'🔥', l:tr('ctx_flamer')}
+      {a:'flamer', i:'🔥', l:tr('ctx_flamer')},
+      'sep',
+      {a:'copy', i:'📋', l:tr('ctx_copy')},
+      {a:'paste', i:'📄', l:tr('ctx_paste')}
     ];
   }
   ctxMenu.innerHTML = items.map(it=> it==='sep' ? '<hr>' :
@@ -1510,8 +1523,49 @@ ctxMenu.addEventListener('click', e=>{
   else if(action==='sequenz') openStepperModal(cue);
   else if(action==='flamer'){ if(cue) openFlamerModal(cue.id); else openFlamerModal(null, {time_ms:state.ctxMenuTimeMs}); }
   else if(action==='delete' && cue){ state.cues=state.cues.filter(c=>c.id!==cue.id); state.selected.delete(cue.id); render(); }
+  else if(action==='copy'){ copyCuesToClipboard(cue); }
+  else if(action==='paste'){ pasteCuesFromClipboard(state.ctxMenuTimeMs); }
   else if(action.startsWith('tag-') && cue){ applyFuncTag(cue, action.slice(4)); render(); }
 });
+
+/* ---------- Cue kopieren/einfügen (Strg+C/Strg+V) — Port von main_window.py:
+   copy_selected_cues() / paste_cues_at_current_time(). Existierte bisher nur in der alten
+   Python/Qt-Version, nie in der HTML-Version. Anders als im Original werden die neu
+   eingefügten Cues hier bewusst ausgewählt (im Original absichtlich NICHT, wegen eines
+   Qt-spezifischen Abstürzen — betrifft die HTML-Version nicht, und Direkt-Markierung ist
+   für den Workflow angenehmer). */
+function copyCuesToClipboard(fallbackCue){
+  const ids = state.selected.size>0 ? Array.from(state.selected) : (fallbackCue ? [fallbackCue.id] : []);
+  const cues = ids.map(id=>state.cues.find(c=>c.id===id)).filter(Boolean);
+  if(cues.length===0){ showToast(tr('toastNothingToCopy'), 'warn'); return; }
+  // Tiefe Kopie (JSON-Rundtrip reicht hier, Cue-Objekte enthalten nur einfache Werte) +
+  // nach Zeit sortiert, damit das Einfügen die relative Reihenfolge/Abstände erhält.
+  state.clipboardCues = JSON.parse(JSON.stringify(cues)).sort((a,b)=>(a.time_ms||0)-(b.time_ms||0));
+  showToast(tr('toastCopied').replace('{n}', cues.length), 'ok');
+}
+function pasteCuesFromClipboard(atTimeMs){
+  if(state.clipboardCues.length===0){ showToast(tr('toastClipboardEmpty'), 'warn'); return; }
+  const targetMs = (atTimeMs!=null) ? atTimeMs : state.currentTimeMs;
+  const firstTime = state.clipboardCues[0].time_ms||0;
+  const offset = targetMs - firstTime;
+  const newIds = [];
+  state.clipboardCues.forEach(orig=>{
+    const nc = JSON.parse(JSON.stringify(orig));
+    nc.id = state.nextId++;
+    // Zündzeit (time_ms - delay_ms) muss wie überall sonst auch >=100ms bleiben — Port der
+    // entsprechenden Absicherung aus paste_cues_at_current_time().
+    const delay = nc.delay_ms||0;
+    const minTime = 100 + delay;
+    nc.time_ms = Math.max(minTime, (orig.time_ms||0)+offset);
+    nc.conflict=false; nc.conflictTime=false; nc.conflictDouble=false;
+    state.cues.push(nc);
+    newIds.push(nc.id);
+  });
+  state.selected.clear();
+  newIds.forEach(id=>state.selected.add(id));
+  render();
+  showToast(tr('toastPasted').replace('{n}', newIds.length), 'ok');
+}
 
 function seekTo(ms){
   state.currentTimeMs = ms;
@@ -1552,6 +1606,16 @@ document.addEventListener('keydown', e=>{
     e.preventDefault();
     state.cues.forEach(c=>state.selected.add(c.id));
     render();
+    return;
+  }
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='c'){
+    e.preventDefault();
+    copyCuesToClipboard(null);
+    return;
+  }
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='v'){
+    e.preventDefault();
+    pasteCuesFromClipboard(state.currentTimeMs);
     return;
   }
   if((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='z'){
@@ -1828,7 +1892,11 @@ function render(){
       });
       rowEl.addEventListener('contextmenu', e=>{
         e.preventDefault();
-        openTimelineCtxMenu(e.clientX, e.clientY, c, null);
+        // Für "Einfügen" aus dem Tabellen-Kontextmenü: Zielzeit auf die Zeit DIESES Cues setzen,
+        // statt eine evtl. veraltete state.ctxMenuTimeMs vom letzten Timeline-Rechtsklick zu
+        // übernehmen (die wird nur im Canvas-contextmenu-Handler gesetzt, nicht hier).
+        state.ctxMenuTimeMs = c.time_ms||0;
+        openTimelineCtxMenu(e.clientX, e.clientY, c, c.time_ms||0);
       });
       tbody.appendChild(rowEl);
     });
