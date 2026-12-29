@@ -644,6 +644,21 @@
 
 <!-- "100ms erzwingen" — Notfall-Funktion, eigener Dialog statt Browser-confirm(), damit
      Warnung + Design zum Rest der App passen (siehe forceMinSpacing()). -->
+<!-- Generischer Bestätigungs-Dialog — ersetzt JEDEN übrig gebliebenen nativen Browser-confirm()
+     in der App (Projekt verwerfen, Cues löschen, Positions-Marker löschen, Cobra-Warnungen etc.),
+     damit nirgendwo mehr ein browserspezifisches Popup aus dem Design fällt. Siehe confirmDialog(). -->
+<dialog id="genericConfirmModal">
+  <div class="dlg-head">
+    <h2 id="genericConfirmTitle">⚠️ Bestätigen</h2>
+    <button class="ghost small" id="genericConfirmClose">✕</button>
+  </div>
+  <div class="dlg-body wide" id="genericConfirmBody"></div>
+  <div class="dlg-foot">
+    <button type="button" class="primary" id="genericConfirmOk">OK</button>
+    <button type="button" class="ghost" id="genericConfirmCancel">Abbrechen</button>
+  </div>
+</dialog>
+
 <!-- Auto-Cue: Rückfrage vor dem Überschreiben manueller Zuweisungen (ersetzt den nativen
      Browser-confirm(), damit es wie der Rest der App aussieht/bedienbar ist). -->
 <dialog id="autoCueConfirmModal">
@@ -2559,9 +2574,12 @@ function exportCobraCsv(){
     const msg = (state.lang==='de' ? 'Mögliche Probleme für die Cobra-Hardware gefunden:\n\n' : 'Possible problems for the Cobra hardware found:\n\n')
       + constraintProblems.map(p=>'• '+p).join('\n')
       + (state.lang==='de' ? '\n\nTrotzdem exportieren?' : '\n\nExport anyway?');
-    if(!confirm(msg)) return;
+    confirmDialog(msg, doExportCobraCsv, null, state.lang==='de'?'Trotzdem exportieren':'Export anyway');
+    return;
   }
-
+  doExportCobraCsv();
+}
+function doExportCobraCsv(){
   // Laut offizieller Cobra-Doku (Pulse Time, Event-Zeile Spalte F) gibt's vermutlich GAR
   // keine Multi-Trigger-Aufsplittung für Flamer-artige Effekte wie bei RaspEasyFire — eine
   // längere Pulse Time an EINER Zeile dürfte reichen. Trotzdem unbestätigt, da keine echte
@@ -3151,10 +3169,11 @@ $('#flamerCancel').addEventListener('click', ()=> $('#flamerModal').close());
 $('#flamerModalClose').addEventListener('click', ()=> $('#flamerModal').close());
 $('#btnDeleteCue').addEventListener('click', ()=>{
   if(state.selected.size===0){ showToast(state.lang==='de' ? 'Nichts ausgewählt — Zeile anklicken oder Checkbox setzen.' : 'Nothing selected — click a row or its checkbox.', 'warn'); return; }
-  if(!confirm(tr('confirmDelete'))) return;
-  state.cues = state.cues.filter(c=>!state.selected.has(c.id));
-  state.selected.clear();
-  render();
+  confirmDialog(tr('confirmDelete'), ()=>{
+    state.cues = state.cues.filter(c=>!state.selected.has(c.id));
+    state.selected.clear();
+    render();
+  });
 });
 
 /* ---------- hardware overview modal — reine Bestandsübersicht, NICHT an Auto-Cue gekoppelt ---------- */
@@ -3208,13 +3227,19 @@ function updateHwDefaultHint(){
     : (state.lang==='de' ? 'Noch keine eigene Standard-Vorlage gespeichert.' : 'No default template saved yet.');
 }
 $('#btnSaveMyModules').addEventListener('click', saveMyModulesTemplate);
-$('#btnLoadMyModules').addEventListener('click', ()=>{
-  if(Object.keys(state.hardware).length && !confirm(state.lang==='de'
-    ? 'Aktuelle Module durch die gespeicherte Standard-Vorlage ersetzen?'
-    : 'Replace current modules with the saved default template?')) return;
+function doLoadMyModulesTemplate(){
   if(!loadMyModulesTemplate(false)){
     showToast(state.lang==='de'?'Keine gespeicherte Standard-Vorlage gefunden.':'No saved default template found.', 'warn');
   }
+}
+$('#btnLoadMyModules').addEventListener('click', ()=>{
+  if(Object.keys(state.hardware).length){
+    confirmDialog(state.lang==='de'
+      ? 'Aktuelle Module durch die gespeicherte Standard-Vorlage ersetzen?'
+      : 'Replace current modules with the saved default template?', doLoadMyModulesTemplate);
+    return;
+  }
+  doLoadMyModulesTemplate();
 });
 
 function renderHardwareTable(){
@@ -3246,6 +3271,7 @@ function renderHardwareTable(){
     const cfg = state.hardware[uid];
     const oldSlave = cfg.slave;
     const newSlave = Math.min(99,Math.max(1,parseInt(e.target.value)||1));
+    const applyNewSlave = ()=>{ cfg.slave = newSlave; autosave(); updateHwSummary(); renderHardwareTable(); };
     if(newSlave!==oldSlave){
       const collision = Object.entries(state.hardware).find(([u,c])=> u!==uid && c.slave===newSlave);
       // Duplikat-Prüfung NUR für Cobra — dort per Design erlaubt (synchrones Feuern über
@@ -3257,10 +3283,11 @@ function renderHardwareTable(){
         const msg = state.lang==='de'
           ? `Slave ${newSlave} ist bereits vergeben an "${friendlyName}"${collCfg.bank?` (Bank ${collCfg.bank})`:''}. Beide feuern dann bei jedem Kanal-Befehl gleichzeitig (synchrones Feuern über mehrere Positionen/Bänke). Fortfahren?`
           : `Slave ${newSlave} is already assigned to "${friendlyName}"${collCfg.bank?` (Bank ${collCfg.bank})`:''}. Both will then fire simultaneously on every channel command (synchronized firing across multiple positions/banks). Continue?`;
-        if(!confirm(msg)){ e.target.value = oldSlave; return; }
+        confirmDialog(msg, applyNewSlave, ()=>{ e.target.value = oldSlave; });
+        return;
       }
     }
-    cfg.slave = newSlave; autosave(); updateHwSummary(); renderHardwareTable();
+    applyNewSlave();
   }));
   $$('[data-hw-channels]').forEach(sel=> sel.addEventListener('change', e=>{
     state.hardware[e.target.dataset.hwChannels].channels = parseInt(e.target.value); autosave(); updateHwSummary();
@@ -3455,6 +3482,32 @@ function runForceMinSpacing(){
     : (state.lang==='de' ? 'Keine Verschiebung nötig — alle Zündzeiten hatten bereits ≥100ms Abstand.' : 'No shift needed — all ignition times already had ≥100ms spacing.'), 'ok');
 }
 
+// Generischer Ersatz für den nativen Browser-confirm() — öffnet #genericConfirmModal im
+// App-Design und ruft onConfirm() erst NACH Klick auf "Fortfahren" auf (asynchron statt
+// blockierend, wie es die Dialog-Natur von <dialog> ohnehin verlangt). onCancel ist optional,
+// z.B. um einen Eingabewert zurückzusetzen, wenn der Nutzer abbricht.
+let _genericConfirmOnYes = null, _genericConfirmOnNo = null;
+function confirmDialog(message, onConfirm, onCancel, okLabel){
+  $('#genericConfirmTitle').textContent = state.lang==='de' ? '⚠️ Bestätigen' : '⚠️ Confirm';
+  $('#genericConfirmBody').innerHTML = escapeHtml(message).replace(/\n/g,'<br>');
+  $('#genericConfirmOk').textContent = okLabel || (state.lang==='de' ? 'Fortfahren' : 'Continue');
+  _genericConfirmOnYes = onConfirm||null;
+  _genericConfirmOnNo = onCancel||null;
+  $('#genericConfirmModal').showModal();
+}
+$('#genericConfirmOk').addEventListener('click', ()=>{
+  $('#genericConfirmModal').close();
+  const cb = _genericConfirmOnYes; _genericConfirmOnYes=null; _genericConfirmOnNo=null;
+  if(cb) cb();
+});
+function _cancelGenericConfirm(){
+  $('#genericConfirmModal').close();
+  const cb = _genericConfirmOnNo; _genericConfirmOnYes=null; _genericConfirmOnNo=null;
+  if(cb) cb();
+}
+$('#genericConfirmCancel').addEventListener('click', _cancelGenericConfirm);
+$('#genericConfirmClose').addEventListener('click', _cancelGenericConfirm);
+
 function runAutoPatch(){
   const modulesAll = Object.values(state.hardware).sort((a,b)=>a.slave-b.slave);
   if(modulesAll.length===0){ showToast(tr('autoCueNoHw'), 'warn'); return; }
@@ -3624,7 +3677,8 @@ $('#menuDropdown').addEventListener('click', e=>{
   const action = e.target.closest('.mi')?.dataset.action;
   $('#menuDropdown').classList.remove('open');
   if(action==='newproject'){
-    if(state.cues.length===0 || confirm(tr('discardConfirm'))) newProject();
+    if(state.cues.length===0) newProject();
+    else confirmDialog(tr('discardConfirm'), newProject);
   }
   else if(action==='open') $('#fileInput').click();
   else if(action==='save'){
@@ -3665,8 +3719,8 @@ $('#aboutModalClose').addEventListener('click', ()=> $('#aboutModal').close());
 /* ---------- project pill ---------- */
 $('#pillProjectClear').addEventListener('click', e=>{
   e.stopPropagation();
-  if(state.cues.length && !confirm(tr('discardConfirm'))) return;
-  newProject();
+  if(state.cues.length) confirmDialog(tr('discardConfirm'), newProject);
+  else newProject();
 });
 $('#pillProject').addEventListener('click', ()=> $('#fileInput').click());
 function newProject(){
@@ -3973,8 +4027,8 @@ function loadDemoData(){
   render();
 }
 $('#btnDemo').addEventListener('click', ()=>{
-  if(state.cues.length && !confirm(tr('discardDemo'))) return;
-  loadDemoData();
+  if(state.cues.length) confirmDialog(tr('discardDemo'), loadDemoData);
+  else loadDemoData();
 });
 
 /* ==========================================================
@@ -4212,12 +4266,14 @@ $('#fieldPosCancel').addEventListener('click', ()=> $('#fieldPosModal').close())
 $('#fieldPosModalClose').addEventListener('click', ()=> $('#fieldPosModal').close());
 $('#fieldPosDelete').addEventListener('click', ()=>{
   if(fieldEditingIdx===null) return;
-  if(!confirm(tr('fieldPosDeleteConfirm'))) return;
-  state.fieldMap.positions.splice(fieldEditingIdx,1);
-  $('#fieldPosModal').close();
-  refreshFieldPosDatalist();
-  renderFieldMap();
-  autosave();
+  const idx = fieldEditingIdx;
+  confirmDialog(tr('fieldPosDeleteConfirm'), ()=>{
+    state.fieldMap.positions.splice(idx,1);
+    $('#fieldPosModal').close();
+    refreshFieldPosDatalist();
+    renderFieldMap();
+    autosave();
+  });
 });
 // Umbenennen eines Markers benennt das Token auch in ALLEN Cues um, die es nutzen —
 // sonst würde die Karte "Finale" heißen, aber die Cues noch am alten Namen hängen.
