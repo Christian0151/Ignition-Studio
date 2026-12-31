@@ -1013,7 +1013,18 @@ function updateForceSpacingButtonState(hasTimeConflicts){
 
 /* ---------- sorting (models.py set_data) ---------- */
 function sortCues(){
+  // BUGFIX (echter, scharfer Bug — Anlage meldete "Cue Abstand"-Fehler): sortierte bisher nach
+  // time_ms (= Breaktime = Effekt-/Platzzeitpunkt), NICHT nach der echten Zünd-/Funk-Sendezeit
+  // (time_ms - delay_ms). Bei Cues mit Steigzeit (z.B. Mörser mit 2-3s Delay bis zum Platzen)
+  // kann die reale Zündzeit VOR der des vorherigen, verzögerungsfreien Cues liegen, obwohl der
+  // Platz-Zeitpunkt später ist — die Zeile landete dann trotzdem HINTER diesem Cue. Die echte
+  // Anlage verarbeitet die Zeilen aber offenbar strikt in Datei-/Sendereihenfolge und bricht mit
+  // einem Abstandsfehler ab, sobald eine Zündzeit rückwärts springt. Jetzt wird nach der echten
+  // Zündzeit sortiert (wie auch checkConflicts() das schon immer richtig gemacht hat), time_ms
+  // bleibt nur noch Tiebreaker für Cues mit identischer Zündzeit.
   state.cues.sort((a,b)=>{
+    const ignA = (a.time_ms||0)-(a.delay_ms||0), ignB = (b.time_ms||0)-(b.delay_ms||0);
+    if(ignA!==ignB) return ignA-ignB;
     if((a.time_ms||0)!==(b.time_ms||0)) return (a.time_ms||0)-(b.time_ms||0);
     if((a.slave||0)!==(b.slave||0)) return (a.slave||0)-(b.slave||0);
     return (a.channel||0)-(b.channel||0);
