@@ -1985,7 +1985,25 @@ function render(){
   // sichtbar ist (z.B. nach einem Klick direkt in der Liste selbst).
   if(state.selected.size===1){
     const selRow = tbody.querySelector(`tr[data-cue-id="${[...state.selected][0]}"]`);
-    if(selRow) selRow.scrollIntoView({block:'nearest', behavior:'smooth'});
+    if(selRow){
+      // BUGFIX: Der Tabellenkopf ist "position:sticky" und legt sich beim Scrollen optisch ÜBER
+      // die oberste Zeile. scrollIntoView({block:'nearest'}) weiß davon nichts — es hält eine
+      // Zeile schon für "sichtbar", sobald ihr oberer Rand den Container-Rand erreicht, auch wenn
+      // die Kopfzeile sie dort gerade verdeckt. Reported: Cue anklicken, der zeitlich VOR dem
+      // aktuellen Cue liegt (Tabelle muss hochscrollen) -> Zeile landet optisch abgeschnitten
+      // hinter der Kopfzeile. Fix: scroll-margin-top in Höhe der echten, gemessenen (nicht fest
+      // verdrahteten) Kopfzeilenhöhe setzen, damit der Browser den verdeckten Bereich mit einplant.
+      // BUGFIX: "smooth" konnte bei einer großen Positionsänderung (z.B. direkt nach dem
+      // Verschieben eines Cues per Drag, der dadurch in der Liste weit nach oben/unten
+      // rutscht) mehrere Sekunden lang animiert scrollen — wirkte wie ein Hänger, und ein
+      // Zugriff währenddessen (z.B. sofort den nächsten Cue ziehen) konnte durcheinanderkommen.
+      // Jetzt springt es sofort (ohne Animation), der eigentliche Fix bleibt unverändert.
+      // Auf Wunsch: der angeklickte Cue landet jetzt immer GANZ OBEN in der Liste (direkt unter
+      // der Kopfzeile, dank scroll-margin-top), statt nur minimal zu scrollen ("nearest").
+      const theadH = $('#cueTable thead')?.getBoundingClientRect().height || 0;
+      selRow.style.scrollMarginTop = theadH + 'px';
+      selRow.scrollIntoView({block:'start', behavior:'auto'});
+    }
   }
 
   $('#pillCues').textContent = state.cues.length;
