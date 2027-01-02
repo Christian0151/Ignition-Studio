@@ -3052,7 +3052,11 @@ function generateLabels(conf){
   for(let i=0;i<expanded.length;i+=perPage){
     const chunk = expanded.slice(i, i+perPage);
     const labelsHtml = chunk.map(item=>{
-      const posLine = [item.pos ? (de?'Pos: ':'Pos: ')+escapeHtml(item.pos) : '', escapeHtml(item.angle||'')].filter(Boolean).join('  ');
+      // BUGFIX: Trennung zwischen Position und Winkel war bisher zwei normale Leerzeichen —
+      // die fasst HTML aber automatisch zu einem einzigen zusammen, wirkte also gar nicht und
+      // beides klebte optisch zusammen (z.B. "14-SR \/ 15°"). Jetzt ein kleiner Mittelpunkt mit
+      // echten (nicht-kollabierenden) Leerzeichen als klare, aber dezente Trennung.
+      const posLine = [item.pos ? (de?'Pos: ':'Pos: ')+escapeHtml(item.pos) : '', escapeHtml(item.angle||'')].filter(Boolean).join('\u00A0<b>&bull;</b>\u00A0');
       const descTxt = item.desc.length>43 ? item.desc.slice(0,40)+'...' : item.desc;
       const bankSuffix = cobraBankSuffix(item.slave);
       return `<div class="lbl" style="width:${conf.labelW};height:${conf.labelH};">
